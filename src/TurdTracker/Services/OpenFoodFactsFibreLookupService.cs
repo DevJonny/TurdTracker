@@ -1,12 +1,13 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using TurdTracker.Models;
 
 namespace TurdTracker.Services;
 
-public class OpenFoodFactsFibreLookupService : IFibreLookupService
+public partial class OpenFoodFactsFibreLookupService : IFibreLookupService
 {
-    private const string SearchEndpoint = "https://world.openfoodfacts.org/cgi/search.pl";
+    private const string SearchEndpoint = "https://search.openfoodfacts.org/search";
     private readonly HttpClient _httpClient;
 
     public OpenFoodFactsFibreLookupService(HttpClient httpClient)
@@ -20,7 +21,7 @@ public class OpenFoodFactsFibreLookupService : IFibreLookupService
             return [];
 
         var encodedQuery = Uri.EscapeDataString(query.Trim());
-        var url = $"{SearchEndpoint}?search_terms={encodedQuery}&search_simple=1&action=process&json=1&page_size=15&fields=product_name,brands,nutriments,serving_size";
+        var url = $"{SearchEndpoint}?q={encodedQuery}&page_size=20&fields=product_name,brands,nutriments,serving_size";
 
         using var response = await _httpClient.GetAsync(url, cancellationToken);
         response.EnsureSuccessStatusCode();
@@ -28,8 +29,7 @@ public class OpenFoodFactsFibreLookupService : IFibreLookupService
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
 
-        if (!doc.RootElement.TryGetProperty("products", out var products) ||
-            products.ValueKind != JsonValueKind.Array)
+        if (!TryGetResultsArray(doc.RootElement, out var items))
         {
             return [];
         }
@@ -37,7 +37,7 @@ public class OpenFoodFactsFibreLookupService : IFibreLookupService
         var results = new List<FibreSearchResult>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var product in products.EnumerateArray())
+        foreach (var product in items.EnumerateArray())
         {
             var name = GetTrimmedString(product, "product_name");
             if (string.IsNullOrWhiteSpace(name))
@@ -53,10 +53,22 @@ public class OpenFoodFactsFibreLookupService : IFibreLookupService
             if (!fiber100g.HasValue && !fiberServing.HasValue)
                 continue;
 
-            var brand = GetTrimmedString(product, "brands");
+            var brand = GetBrand(product);
             var servingSize = GetTrimmedString(product, "serving_size");
 
-            var dedupeKey = $"{name}|{brand}|{fiber100g}|{fiberServing}";
+            if (!fiberServing.HasValue && fiber100g.HasValue && !string.IsNullOrWhiteSpace(servingSize))
+            {
+                var servingGrams = TryParseGramsFromServingSize(servingSize);
+                if (servingGrams.HasValue)
+                {
+                    fiberServing = fiber100g.Value * servingGrams.Value / 100.0;
+                }
+            }
+
+            var rounded100g = fiber100g.HasValue ? Math.Round(fiber100g.Value, 1) : (double?)null;
+            var roundedServing = fiberServing.HasValue ? Math.Round(fiberServing.Value, 1) : (double?)null;
+
+            var dedupeKey = $"{name}|{brand}|{rounded100g}|{roundedServing}";
             if (!seen.Add(dedupeKey))
                 continue;
 
@@ -64,14 +76,90 @@ public class OpenFoodFactsFibreLookupService : IFibreLookupService
             {
                 Name = name,
                 Brand = brand,
-                FibrePer100g = fiber100g.HasValue ? Math.Round(fiber100g.Value, 1) : null,
-                FibrePerServing = fiberServing.HasValue ? Math.Round(fiberServing.Value, 1) : null,
+                FibrePer100g = rounded100g,
+                FibrePerServing = roundedServing,
                 ServingSize = servingSize
             });
         }
 
         return results;
     }
+
+    private static bool TryGetResultsArray(JsonElement root, out JsonElement array)
+    {
+        if (root.TryGetProperty("hits", out array) && array.ValueKind == JsonValueKind.Array)
+            return true;
+
+        if (root.TryGetProperty("products", out array) && array.ValueKind == JsonValueKind.Array)
+            return true;
+
+        array = default;
+        return false;
+    }
+
+    private static string? GetBrand(JsonElement product)
+    {
+        if (!product.TryGetProperty("brands", out var prop))
+            return null;
+
+        if (prop.ValueKind == JsonValueKind.String)
+        {
+            return CleanBrandTag(prop.GetString());
+        }
+
+        if (prop.ValueKind == JsonValueKind.Array)
+        {
+            var cleaned = new List<string>();
+            foreach (var item in prop.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String)
+                {
+                    var brand = CleanBrandTag(item.GetString());
+                    if (!string.IsNullOrWhiteSpace(brand))
+                    {
+                        cleaned.Add(brand);
+                    }
+                }
+            }
+
+            return cleaned.Count > 0 ? string.Join(", ", cleaned) : null;
+        }
+
+        return null;
+    }
+
+    private static string? CleanBrandTag(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return null;
+
+        var trimmed = raw.Trim();
+        // Strip language/taxonomy prefixes like "xx:" or "en:"
+        if (trimmed.Length > 3 && trimmed[2] == ':' && char.IsLetter(trimmed[0]) && char.IsLetter(trimmed[1]))
+        {
+            trimmed = trimmed[3..].Trim();
+        }
+
+        return string.IsNullOrWhiteSpace(trimmed) ? null : trimmed;
+    }
+
+    private static double? TryParseGramsFromServingSize(string servingSize)
+    {
+        var match = ServingGramsRegex().Match(servingSize);
+        if (!match.Success)
+            return null;
+
+        if (double.TryParse(match.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var grams) &&
+            grams > 0 && grams <= 2000)
+        {
+            return grams;
+        }
+
+        return null;
+    }
+
+    [GeneratedRegex(@"(\d+(?:\.\d+)?)\s*g\b", RegexOptions.IgnoreCase)]
+    private static partial Regex ServingGramsRegex();
 
     private static string? GetTrimmedString(JsonElement element, string propertyName)
     {

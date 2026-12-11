@@ -15,30 +15,29 @@ public class OpenFoodFactsFibreLookupServiceTests
         var handler = new FakeHttpMessageHandler();
         var sut = new OpenFoodFactsFibreLookupService(new HttpClient(handler));
 
-        var results = await sut.SearchAsync("   ");
+        var results = await sut.SearchAsync("   ", TestContext.Current.CancellationToken);
 
         results.Should().BeEmpty();
         handler.SentRequests.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task SearchAsync_ParsesProductsWithNumberAndStringFiberValues()
+    public async Task SearchAsync_ParsesSearchALiciousHitsWithBrandPrefixesAndServingGrams()
     {
         const string json = """
         {
-          "products": [
+          "hits": [
             {
               "product_name": "Weetabix Original",
-              "brands": "Weetabix",
+              "brands": ["xx:Weetabix"],
               "serving_size": "37.5g (2 biscuits)",
               "nutriments": {
-                "fiber_100g": 10.0,
-                "fiber_serving": 3.8
+                "fiber_100g": 10.0
               }
             },
             {
               "product_name": "Red Lentils",
-              "brands": "",
+              "brands": [],
               "nutriments": {
                 "fiber_100g": "7.9"
               }
@@ -58,14 +57,14 @@ public class OpenFoodFactsFibreLookupServiceTests
         """;
 
         var handler = new FakeHttpMessageHandler()
-            .RespondTo("world.openfoodfacts.org", new HttpResponseMessage(HttpStatusCode.OK)
+            .RespondTo("search.openfoodfacts.org", new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(json, Encoding.UTF8, "application/json")
             });
 
         var sut = new OpenFoodFactsFibreLookupService(new HttpClient(handler));
 
-        var results = await sut.SearchAsync("weetabix");
+        var results = await sut.SearchAsync("weetabix", TestContext.Current.CancellationToken);
 
         results.Should().HaveCount(2);
 
@@ -92,7 +91,7 @@ public class OpenFoodFactsFibreLookupServiceTests
 
         var sut = new OpenFoodFactsFibreLookupService(new HttpClient(handler));
 
-        var act = async () => await sut.SearchAsync("oats");
+        var act = async () => await sut.SearchAsync("oats", TestContext.Current.CancellationToken);
 
         await act.Should().ThrowAsync<HttpRequestException>();
     }
