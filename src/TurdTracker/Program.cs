@@ -13,6 +13,8 @@ builder.Services.AddScoped(sp => new HttpClient { BaseAddress = new Uri(builder.
 builder.Services.AddMudServices();
 builder.Services.AddBlazoredLocalStorage();
 builder.Services.AddScoped<IDiaryService, DiaryService>();
+builder.Services.AddScoped<IFibreService, FibreService>();
+builder.Services.AddScoped<IFibreLookupService, OpenFoodFactsFibreLookupService>();
 builder.Services.AddScoped<IThemeService, ThemeService>();
 builder.Services.AddScoped<IGoogleAuthService, GoogleAuthService>();
 builder.Services.AddScoped<IGoogleDriveService, GoogleDriveService>();

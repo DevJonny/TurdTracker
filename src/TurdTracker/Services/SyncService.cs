@@ -7,6 +7,7 @@ public class SyncService : ISyncService, IDisposable
     private readonly IDiaryService _diaryService;
     private readonly IGoogleAuthService _authService;
     private readonly IGoogleDriveService _driveService;
+    private readonly IFibreService? _fibreService;
 
     private CancellationTokenSource? _debounceCts;
     private static readonly TimeSpan DebounceDelay = TimeSpan.FromSeconds(2);
@@ -21,13 +22,19 @@ public class SyncService : ISyncService, IDisposable
     public SyncService(
         IDiaryService diaryService,
         IGoogleAuthService authService,
-        IGoogleDriveService driveService)
+        IGoogleDriveService driveService,
+        IFibreService? fibreService = null)
     {
         _diaryService = diaryService;
         _authService = authService;
         _driveService = driveService;
+        _fibreService = fibreService;
 
         _diaryService.OnDataChanged += OnDataChanged;
+        if (_fibreService != null)
+        {
+            _fibreService.OnDataChanged += OnDataChanged;
+        }
     }
 
     public async Task InitializeAsync()
@@ -146,6 +153,12 @@ public class SyncService : ISyncService, IDisposable
     {
         // 1. Get local entries (including deleted for merge)
         var localEntries = await _diaryService.GetAllIncludingDeletedAsync();
+        var localFoodItems = _fibreService != null
+            ? await _fibreService.GetAllFoodItemsIncludingDeletedAsync()
+            : [];
+        var localFibreLogs = _fibreService != null
+            ? await _fibreService.GetAllLogEntriesIncludingDeletedAsync()
+            : [];
 
         // 2. Download remote
         var (fileId, etag) = await _driveService.FindSyncFileAsync();
@@ -157,23 +170,55 @@ public class SyncService : ISyncService, IDisposable
         }
 
         var remoteEntries = remoteEnvelope?.Entries ?? [];
+        var remoteFoodItems = remoteEnvelope?.FibreFoodItems ?? [];
+        var remoteFibreLogs = remoteEnvelope?.FibreLogEntries ?? [];
 
         // 3. Merge
         var result = MergeEngine.Merge(localEntries, remoteEntries);
+        var foodResult = _fibreService != null
+            ? MergeEngine.MergeFoodItems(localFoodItems, remoteFoodItems)
+            : new MergeResult<FibreFoodItem> { MergedItems = remoteFoodItems };
+        var logResult = _fibreService != null
+            ? MergeEngine.MergeLogEntries(localFibreLogs, remoteFibreLogs)
+            : new MergeResult<FibreLogEntry> { MergedItems = remoteFibreLogs };
+
+        var anyLocalChanged = result.LocalChanged || foodResult.LocalChanged || logResult.LocalChanged;
+        var anyRemoteChanged = result.RemoteChanged || foodResult.RemoteChanged || logResult.RemoteChanged;
 
         // 4. Save local if changed
-        if (result.LocalChanged)
+        if (anyLocalChanged)
         {
             // Temporarily unsubscribe to avoid triggering a sync loop
             _diaryService.OnDataChanged -= OnDataChanged;
+            if (_fibreService != null)
+            {
+                _fibreService.OnDataChanged -= OnDataChanged;
+            }
+
             try
             {
-                await _diaryService.ReplaceAllAsync(result.MergedEntries);
-                try { OnDataMerged?.Invoke(); } catch { /* subscriber exception must not fail sync */ }
+                if (result.LocalChanged)
+                {
+                    await _diaryService.ReplaceAllAsync(result.MergedEntries);
+                }
+
+                if (_fibreService != null && foodResult.LocalChanged)
+                {
+                    await _fibreService.ReplaceAllFoodItemsAsync(foodResult.MergedItems);
+                }
+
+                if (_fibreService != null && logResult.LocalChanged)
+                {
+                    await _fibreService.ReplaceAllLogEntriesAsync(logResult.MergedItems);
+                }
             }
             finally
             {
                 _diaryService.OnDataChanged += OnDataChanged;
+                if (_fibreService != null)
+                {
+                    _fibreService.OnDataChanged += OnDataChanged;
+                }
             }
 
             // Notify pages that merged data is available for refresh
@@ -181,12 +226,14 @@ public class SyncService : ISyncService, IDisposable
         }
 
         // 5. Upload if changed
-        if (result.RemoteChanged)
+        if (anyRemoteChanged)
         {
             var envelope = new SyncEnvelope
             {
                 LastSyncedUtc = DateTime.UtcNow,
-                Entries = result.MergedEntries
+                Entries = result.MergedEntries,
+                FibreFoodItems = foodResult.MergedItems,
+                FibreLogEntries = logResult.MergedItems
             };
             await _driveService.UploadSyncFileAsync(envelope, fileId, etag);
         }
@@ -230,6 +277,10 @@ public class SyncService : ISyncService, IDisposable
     public void Dispose()
     {
         _diaryService.OnDataChanged -= OnDataChanged;
+        if (_fibreService != null)
+        {
+            _fibreService.OnDataChanged -= OnDataChanged;
+        }
         _debounceCts?.Cancel();
         _debounceCts?.Dispose();
     }

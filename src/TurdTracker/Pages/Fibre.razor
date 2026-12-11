@@ -1,0 +1,704 @@
+@page "/fibre"
+@using TurdTracker.Models
+@using TurdTracker.Services
+@inject IFibreService FibreService
+@inject IFibreLookupService FibreLookupService
+@inject ISyncService SyncService
+@inject ISnackbar Snackbar
+@implements IDisposable
+
+<PageTitle>Fibre Counter</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.Small" Class="py-4">
+    <div class="d-flex align-center justify-space-between mb-3">
+        <MudText Typo="Typo.h4">Fibre</MudText>
+        @if (_selectedDate.Date != DateTime.Today)
+        {
+            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" OnClick="@GoToToday">
+                Back to Today
+            </MudButton>
+        }
+    </div>
+
+    @* Daily Summary & Date Switcher *@
+    <MudPaper Class="pa-4 mb-4" Elevation="2">
+        <div class="d-flex align-center justify-space-between mb-2">
+            <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft"
+                           aria-label="Previous day"
+                           OnClick="@PreviousDay" />
+            <MudText Typo="Typo.subtitle1" Align="Align.Center">
+                @FormatSelectedDate()
+            </MudText>
+            <MudIconButton Icon="@Icons.Material.Filled.ChevronRight"
+                           aria-label="Next day"
+                           Disabled="@(_selectedDate.Date >= DateTime.Today)"
+                           OnClick="@NextDay" />
+        </div>
+
+        <div class="d-flex align-baseline justify-space-between mb-1">
+            <div>
+                <MudText Typo="Typo.h4" Inline="true" Color="@(TotalFibreToday >= _dailyGoal ? Color.Success : Color.Primary)">
+                    @($"{TotalFibreToday:0.#}g")
+                </MudText>
+                <MudText Typo="Typo.body2" Inline="true" Color="Color.Secondary" Class="ml-1">
+                    / @($"{_dailyGoal:0.#}g goal")
+                </MudText>
+            </div>
+            <MudIconButton Icon="@Icons.Material.Filled.Edit"
+                           Size="Size.Small"
+                           aria-label="Edit daily goal"
+                           OnClick="@ToggleEditGoal" />
+        </div>
+
+        <MudProgressLinear Value="@GoalProgressPercent"
+                           Color="@(TotalFibreToday >= _dailyGoal ? Color.Success : Color.Primary)"
+                           Size="Size.Large"
+                           Rounded="true"
+                           Class="my-2" />
+
+        @if (_editingGoal)
+        {
+            <div class="d-flex align-center gap-2 mt-3">
+                <MudNumericField T="double"
+                                 @bind-Value="_goalInput"
+                                 Label="Daily goal (g)"
+                                 Min="1"
+                                 Max="200"
+                                 Step="1"
+                                 Variant="Variant.Outlined"
+                                 Margin="Margin.Dense" />
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" OnClick="@SaveGoalAsync">
+                    Save
+                </MudButton>
+                <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="@(() => _editingGoal = false)">
+                    Cancel
+                </MudButton>
+            </div>
+        }
+    </MudPaper>
+
+    @* Add New Item (Manual or Internet Lookup) *@
+    <MudPaper Class="pa-4 mb-4" Elevation="2">
+        <MudText Typo="Typo.h6" Class="mb-2">Add New Food</MudText>
+        <MudTabs Elevation="0" Rounded="true" ApplyEffectsToContainer="true" @bind-ActivePanelIndex="_activeTabIndex">
+            <MudTabPanel Text="Known Fibre" Icon="@Icons.Material.Filled.Edit">
+                <div class="pt-3">
+                    <MudStack Spacing="2">
+                        <MudTextField @bind-Value="_manualName"
+                                      Label="Food name"
+                                      Placeholder="e.g. Porridge oats"
+                                      Variant="Variant.Outlined"
+                                      Margin="Margin.Dense"
+                                      Immediate="true" />
+                        <div class="d-flex gap-2">
+                            <MudNumericField T="double"
+                                             @bind-Value="_manualFibreGrams"
+                                             Label="Fibre (g)"
+                                             Min="0"
+                                             Max="200"
+                                             Step="0.5"
+                                             Variant="Variant.Outlined"
+                                             Margin="Margin.Dense" />
+                            <MudTextField @bind-Value="_manualServingLabel"
+                                          Label="Serving size"
+                                          Placeholder="e.g. 1 bowl (40g)"
+                                          Variant="Variant.Outlined"
+                                          Margin="Margin.Dense" />
+                        </div>
+                        <div class="d-flex align-center justify-space-between flex-wrap gap-2">
+                            <MudCheckBox T="bool" @bind-Value="_logImmediately" Label="@($"Log for {ShortDateLabel()}")" Dense="true" />
+                            @if (_logImmediately)
+                            {
+                                <MudNumericField T="double"
+                                                 @bind-Value="_manualServings"
+                                                 Label="Servings"
+                                                 Min="0.25"
+                                                 Max="20"
+                                                 Step="0.5"
+                                                 Variant="Variant.Outlined"
+                                                 Margin="Margin.Dense"
+                                                 Style="max-width: 110px;" />
+                            }
+                        </div>
+                        <MudButton Variant="Variant.Filled"
+                                   Color="Color.Primary"
+                                   StartIcon="@Icons.Material.Filled.Add"
+                                   Disabled="@string.IsNullOrWhiteSpace(_manualName)"
+                                   OnClick="@SaveManualFoodAsync">
+                            @(_logImmediately ? "Save to List & Log" : "Save to Reusable List")
+                        </MudButton>
+                    </MudStack>
+                </div>
+            </MudTabPanel>
+
+            <MudTabPanel Text="Look Up Online" Icon="@Icons.Material.Filled.Search">
+                <div class="pt-3">
+                    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
+                        Search Open Food Facts for a rough fibre estimate, then adjust if needed.
+                    </MudText>
+                    <div class="d-flex gap-2 mb-3">
+                        <MudTextField @bind-Value="_searchQuery"
+                                      Label="Search food"
+                                      Placeholder="e.g. broccoli, lentils, weetabix"
+                                      Variant="Variant.Outlined"
+                                      Margin="Margin.Dense"
+                                      Immediate="true"
+                                      OnKeyDown="@OnSearchKeyDown" />
+                        <MudButton Variant="Variant.Filled"
+                                   Color="Color.Primary"
+                                   Disabled="@(_searching || string.IsNullOrWhiteSpace(_searchQuery))"
+                                   OnClick="@SearchOnlineAsync">
+                            @if (_searching)
+                            {
+                                <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+                            }
+                            else
+                            {
+                                <span>Search</span>
+                            }
+                        </MudButton>
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(_searchError))
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">@_searchError</MudAlert>
+                    }
+
+                    @if (_hasSearched && !_searching && _searchResults.Count == 0 && string.IsNullOrEmpty(_searchError))
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">
+                            No fibre data found for "@_lastSearchQuery". Try a simpler term or enter it manually.
+                        </MudText>
+                    }
+
+                    @if (_searchResults.Count > 0 && _selectedLookup == null)
+                    {
+                        <MudStack Spacing="1" Class="mb-2" Style="max-height: 260px; overflow-y: auto;">
+                            @foreach (var result in _searchResults)
+                            {
+                                <MudPaper Class="pa-2 cursor-pointer" Outlined="true" @onclick="@(() => SelectLookupResult(result))">
+                                    <div class="d-flex align-center justify-space-between gap-2">
+                                        <div>
+                                            <MudText Typo="Typo.body2"><strong>@result.Name</strong></MudText>
+                                            @if (!string.IsNullOrWhiteSpace(result.Brand))
+                                            {
+                                                <MudText Typo="Typo.caption" Color="Color.Secondary">@result.Brand</MudText>
+                                            }
+                                        </div>
+                                        <div class="text-right">
+                                            <MudChip T="string" Size="Size.Small" Color="Color.Secondary" Variant="Variant.Outlined">
+                                                @($"{result.RecommendedFibreGrams:0.#}g / {result.RecommendedServingLabel}")
+                                            </MudChip>
+                                        </div>
+                                    </div>
+                                </MudPaper>
+                            }
+                        </MudStack>
+                    }
+
+                    @if (_selectedLookup != null)
+                    {
+                        <MudPaper Class="pa-3 mt-2" Outlined="true">
+                            <div class="d-flex align-center justify-space-between mb-2">
+                                <MudText Typo="Typo.subtitle2">Adjust Estimate</MudText>
+                                <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="@(() => _selectedLookup = null)">
+                                    Back to results
+                                </MudButton>
+                            </div>
+
+                            @if (_selectedLookup.FibrePerServing.HasValue && _selectedLookup.FibrePer100g.HasValue)
+                            {
+                                <div class="d-flex flex-wrap gap-1 mb-2">
+                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary"
+                                             OnClick="@(() => ApplyLookupUnit(_selectedLookup.FibrePerServing.Value, _selectedLookup.ServingSize ?? "1 serving"))">
+                                        @($"Per serving ({_selectedLookup.FibrePerServing:0.#}g)")
+                                    </MudChip>
+                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary"
+                                             OnClick="@(() => ApplyLookupUnit(_selectedLookup.FibrePer100g.Value, "100g"))">
+                                        @($"Per 100g ({_selectedLookup.FibrePer100g:0.#}g)")
+                                    </MudChip>
+                                </div>
+                            }
+
+                            <MudStack Spacing="2">
+                                <MudTextField @bind-Value="_lookupName"
+                                              Label="Food name"
+                                              Variant="Variant.Outlined"
+                                              Margin="Margin.Dense"
+                                              Immediate="true" />
+                                <div class="d-flex gap-2">
+                                    <MudNumericField T="double"
+                                                     @bind-Value="_lookupFibreGrams"
+                                                     Label="Estimated fibre (g)"
+                                                     Min="0"
+                                                     Max="200"
+                                                     Step="0.5"
+                                                     Variant="Variant.Outlined"
+                                                     Margin="Margin.Dense" />
+                                    <MudTextField @bind-Value="_lookupServingLabel"
+                                                  Label="Serving size"
+                                                  Variant="Variant.Outlined"
+                                                  Margin="Margin.Dense" />
+                                </div>
+                                <div class="d-flex align-center justify-space-between flex-wrap gap-2">
+                                    <MudCheckBox T="bool" @bind-Value="_lookupLogImmediately" Label="@($"Log for {ShortDateLabel()}")" Dense="true" />
+                                    @if (_lookupLogImmediately)
+                                    {
+                                        <MudNumericField T="double"
+                                                         @bind-Value="_lookupServings"
+                                                         Label="Servings"
+                                                         Min="0.25"
+                                                         Max="20"
+                                                         Step="0.5"
+                                                         Variant="Variant.Outlined"
+                                                         Margin="Margin.Dense"
+                                                         Style="max-width: 110px;" />
+                                    }
+                                </div>
+                                <MudButton Variant="Variant.Filled"
+                                           Color="Color.Primary"
+                                           StartIcon="@Icons.Material.Filled.Add"
+                                           Disabled="@string.IsNullOrWhiteSpace(_lookupName)"
+                                           OnClick="@SaveLookupFoodAsync">
+                                    @(_lookupLogImmediately ? "Save Estimate & Log" : "Save Estimate to List")
+                                </MudButton>
+                            </MudStack>
+                        </MudPaper>
+                    }
+                </div>
+            </MudTabPanel>
+        </MudTabs>
+    </MudPaper>
+
+    @* Reusable Food List *@
+    <MudPaper Class="pa-4 mb-4" Elevation="2">
+        <div class="d-flex align-center justify-space-between mb-2">
+            <MudText Typo="Typo.h6">Saved Foods</MudText>
+            <MudText Typo="Typo.caption" Color="Color.Secondary">@_foodItems.Count saved</MudText>
+        </div>
+
+        @if (_foodItems.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary">
+                No saved foods yet. Add one above and it will appear here for 1-tap logging.
+            </MudText>
+        }
+        else
+        {
+            <MudTextField @bind-Value="_foodFilter"
+                          Placeholder="Filter saved foods..."
+                          Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Filled.Search"
+                          Variant="Variant.Outlined"
+                          Margin="Margin.Dense"
+                          Immediate="true"
+                          Clearable="true"
+                          Class="mb-3" />
+
+            @if (!FilteredFoodItems.Any())
+            {
+                <MudText Typo="Typo.body2" Color="Color.Secondary">No saved foods match "@_foodFilter".</MudText>
+            }
+            else
+            {
+                <MudStack Spacing="2">
+                    @foreach (var item in FilteredFoodItems)
+                    {
+                        <MudPaper Class="pa-2" Outlined="true">
+                            <div class="d-flex align-center justify-space-between gap-2">
+                                <div style="min-width: 0; flex: 1;">
+                                    <div class="d-flex align-center gap-1 flex-wrap">
+                                        <MudText Typo="Typo.body1">@item.Name</MudText>
+                                        @if (item.IsEstimated)
+                                        {
+                                            <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="Color.Info">~est</MudChip>
+                                        }
+                                    </div>
+                                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                        @($"{item.FibreGramsPerServing:0.#}g per {item.ServingLabel}")
+                                    </MudText>
+                                </div>
+                                <div class="d-flex align-center gap-1">
+                                    <MudButton Variant="Variant.Filled"
+                                               Color="Color.Primary"
+                                               Size="Size.Small"
+                                               StartIcon="@Icons.Material.Filled.Add"
+                                               OnClick="@(() => QuickLogFoodItemAsync(item))">
+                                        Log
+                                    </MudButton>
+                                    <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline"
+                                                   Size="Size.Small"
+                                                   Color="Color.Error"
+                                                   aria-label="@($"Delete {item.Name}")"
+                                                   OnClick="@(() => DeleteFoodItemAsync(item))" />
+                                </div>
+                            </div>
+                        </MudPaper>
+                    }
+                </MudStack>
+            }
+        }
+    </MudPaper>
+
+    @* Logged Entries for Selected Date *@
+    <MudPaper Class="pa-4 mb-4" Elevation="2">
+        <MudText Typo="Typo.h6" Class="mb-2">@($"Logged on {ShortDateLabel()}")</MudText>
+
+        @if (_loading)
+        {
+            <MudProgressCircular Indeterminate="true" Class="d-block mx-auto my-4" />
+        }
+        else if (_dayLogs.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary">
+                Nothing logged for @ShortDateLabel().ToLowerInvariant() yet.
+            </MudText>
+        }
+        else
+        {
+            <MudStack Spacing="2">
+                @foreach (var log in _dayLogs)
+                {
+                    <MudPaper Class="pa-2" Outlined="true">
+                        <div class="d-flex align-center justify-space-between gap-2">
+                            <div style="min-width: 0; flex: 1;">
+                                <div class="d-flex align-center gap-1 flex-wrap">
+                                    <MudText Typo="Typo.body1">@log.Name</MudText>
+                                    @if (log.IsEstimated)
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="Color.Info">~est</MudChip>
+                                    }
+                                </div>
+                                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                    @($"{log.Servings:0.##} × {log.ServingLabel} · {log.Timestamp:h:mm tt}")
+                                </MudText>
+                            </div>
+                            <div class="d-flex align-center gap-1">
+                                <MudText Typo="Typo.subtitle2" Color="Color.Primary" Class="mr-1">
+                                    @($"{log.TotalFibreGrams:0.#}g")
+                                </MudText>
+                                <MudIconButton Icon="@Icons.Material.Filled.Remove"
+                                               Size="Size.Small"
+                                               aria-label="@($"Decrease servings of {log.Name}")"
+                                               Disabled="@(log.Servings <= 0.5)"
+                                               OnClick="@(() => AdjustLogServingsAsync(log, -0.5))" />
+                                <MudIconButton Icon="@Icons.Material.Filled.Add"
+                                               Size="Size.Small"
+                                               aria-label="@($"Increase servings of {log.Name}")"
+                                               OnClick="@(() => AdjustLogServingsAsync(log, 0.5))" />
+                                <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline"
+                                               Size="Size.Small"
+                                               Color="Color.Error"
+                                               aria-label="@($"Remove {log.Name} from log")"
+                                               OnClick="@(() => DeleteLogEntryAsync(log))" />
+                            </div>
+                        </div>
+                    </MudPaper>
+                }
+            </MudStack>
+        }
+    </MudPaper>
+</MudContainer>
+
+@code {
+    private DateTime _selectedDate = DateTime.Today;
+    private double _dailyGoal = TurdTracker.Services.FibreService.DefaultDailyGoalGrams;
+    private double _goalInput = TurdTracker.Services.FibreService.DefaultDailyGoalGrams;
+    private bool _editingGoal;
+    private bool _loading = true;
+    private int _activeTabIndex;
+
+    private List<FibreFoodItem> _foodItems = [];
+    private List<FibreLogEntry> _dayLogs = [];
+    private string _foodFilter = string.Empty;
+
+    // Manual add form
+    private string _manualName = string.Empty;
+    private double _manualFibreGrams = 3.0;
+    private string _manualServingLabel = "1 serving";
+    private double _manualServings = 1.0;
+    private bool _logImmediately = true;
+
+    // Online lookup form
+    private string _searchQuery = string.Empty;
+    private string _lastSearchQuery = string.Empty;
+    private bool _searching;
+    private bool _hasSearched;
+    private string? _searchError;
+    private List<FibreSearchResult> _searchResults = [];
+    private FibreSearchResult? _selectedLookup;
+    private string _lookupName = string.Empty;
+    private double _lookupFibreGrams;
+    private string _lookupServingLabel = "100g";
+    private double _lookupServings = 1.0;
+    private bool _lookupLogImmediately = true;
+
+    private double TotalFibreToday => Math.Round(_dayLogs.Sum(l => l.TotalFibreGrams), 1);
+
+    private double GoalProgressPercent => _dailyGoal > 0
+        ? Math.Min(100, (TotalFibreToday / _dailyGoal) * 100)
+        : 0;
+
+    private IEnumerable<FibreFoodItem> FilteredFoodItems => string.IsNullOrWhiteSpace(_foodFilter)
+        ? _foodItems
+        : _foodItems.Where(f => f.Name.Contains(_foodFilter.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync()
+    {
+        SyncService.OnDataMerged += OnDataMerged;
+        await LoadDataAsync();
+    }
+
+    private async Task LoadDataAsync()
+    {
+        _dailyGoal = await FibreService.GetDailyGoalAsync();
+        _goalInput = _dailyGoal;
+        _foodItems = await FibreService.GetFoodItemsAsync();
+        _dayLogs = await FibreService.GetLogEntriesByDateAsync(_selectedDate);
+        _loading = false;
+    }
+
+    private void OnDataMerged()
+    {
+        _ = HandleDataMergedAsync();
+    }
+
+    private async Task HandleDataMergedAsync()
+    {
+        try
+        {
+            await LoadDataAsync();
+            await InvokeAsync(StateHasChanged);
+        }
+        catch { }
+    }
+
+    private async Task PreviousDay()
+    {
+        _selectedDate = _selectedDate.AddDays(-1);
+        _dayLogs = await FibreService.GetLogEntriesByDateAsync(_selectedDate);
+    }
+
+    private async Task NextDay()
+    {
+        if (_selectedDate.Date < DateTime.Today)
+        {
+            _selectedDate = _selectedDate.AddDays(1);
+            _dayLogs = await FibreService.GetLogEntriesByDateAsync(_selectedDate);
+        }
+    }
+
+    private async Task GoToToday()
+    {
+        _selectedDate = DateTime.Today;
+        _dayLogs = await FibreService.GetLogEntriesByDateAsync(_selectedDate);
+    }
+
+    private void ToggleEditGoal()
+    {
+        _goalInput = _dailyGoal;
+        _editingGoal = !_editingGoal;
+    }
+
+    private async Task SaveGoalAsync()
+    {
+        await FibreService.SetDailyGoalAsync(_goalInput);
+        _dailyGoal = await FibreService.GetDailyGoalAsync();
+        _editingGoal = false;
+        Snackbar.Add($"Daily fibre goal set to {_dailyGoal:0.#}g", Severity.Success);
+    }
+
+    private async Task SaveManualFoodAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_manualName))
+            return;
+
+        var servingLabel = string.IsNullOrWhiteSpace(_manualServingLabel) ? "1 serving" : _manualServingLabel.Trim();
+        var item = new FibreFoodItem
+        {
+            Name = _manualName.Trim(),
+            FibreGramsPerServing = Math.Round(Math.Max(0, _manualFibreGrams), 1),
+            ServingLabel = servingLabel,
+            IsEstimated = false,
+            Source = "Manual"
+        };
+
+        await FibreService.AddFoodItemAsync(item);
+
+        if (_logImmediately)
+        {
+            await LogItemForSelectedDateAsync(item, Math.Max(0.25, _manualServings));
+            Snackbar.Add($"Saved & logged {item.Name} (+{Math.Round(item.FibreGramsPerServing * Math.Max(0.25, _manualServings), 1):0.#}g)", Severity.Success);
+        }
+        else
+        {
+            Snackbar.Add($"Saved {item.Name} to your reusable list", Severity.Success);
+        }
+
+        _manualName = string.Empty;
+        _manualFibreGrams = 3.0;
+        _manualServingLabel = "1 serving";
+        _manualServings = 1.0;
+
+        await LoadDataAsync();
+    }
+
+    private async Task OnSearchKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !_searching && !string.IsNullOrWhiteSpace(_searchQuery))
+        {
+            await SearchOnlineAsync();
+        }
+    }
+
+    private async Task SearchOnlineAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_searchQuery))
+            return;
+
+        _searching = true;
+        _searchError = null;
+        _selectedLookup = null;
+        _lastSearchQuery = _searchQuery.Trim();
+
+        try
+        {
+            _searchResults = await FibreLookupService.SearchAsync(_lastSearchQuery);
+            _hasSearched = true;
+        }
+        catch (Exception)
+        {
+            _searchResults = [];
+            _searchError = "Could not reach Open Food Facts. Check your connection or enter the fibre amount manually.";
+        }
+        finally
+        {
+            _searching = false;
+        }
+    }
+
+    private void SelectLookupResult(FibreSearchResult result)
+    {
+        _selectedLookup = result;
+        _lookupName = result.DisplayName;
+        _lookupFibreGrams = result.RecommendedFibreGrams;
+        _lookupServingLabel = result.RecommendedServingLabel;
+        _lookupServings = 1.0;
+    }
+
+    private void ApplyLookupUnit(double fibreGrams, string servingLabel)
+    {
+        _lookupFibreGrams = Math.Round(fibreGrams, 1);
+        _lookupServingLabel = servingLabel;
+    }
+
+    private async Task SaveLookupFoodAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_lookupName))
+            return;
+
+        var servingLabel = string.IsNullOrWhiteSpace(_lookupServingLabel) ? "1 serving" : _lookupServingLabel.Trim();
+        var item = new FibreFoodItem
+        {
+            Name = _lookupName.Trim(),
+            FibreGramsPerServing = Math.Round(Math.Max(0, _lookupFibreGrams), 1),
+            ServingLabel = servingLabel,
+            IsEstimated = true,
+            Source = "Open Food Facts"
+        };
+
+        await FibreService.AddFoodItemAsync(item);
+
+        if (_lookupLogImmediately)
+        {
+            await LogItemForSelectedDateAsync(item, Math.Max(0.25, _lookupServings));
+            Snackbar.Add($"Saved estimate & logged {item.Name} (+{Math.Round(item.FibreGramsPerServing * Math.Max(0.25, _lookupServings), 1):0.#}g)", Severity.Success);
+        }
+        else
+        {
+            Snackbar.Add($"Saved {item.Name} estimate to your reusable list", Severity.Success);
+        }
+
+        _selectedLookup = null;
+        _searchResults = [];
+        _searchQuery = string.Empty;
+        _hasSearched = false;
+
+        await LoadDataAsync();
+    }
+
+    private async Task QuickLogFoodItemAsync(FibreFoodItem item)
+    {
+        await LogItemForSelectedDateAsync(item, 1.0);
+        _dayLogs = await FibreService.GetLogEntriesByDateAsync(_selectedDate);
+        Snackbar.Add($"Logged {item.Name} (+{item.FibreGramsPerServing:0.#}g)", Severity.Success);
+    }
+
+    private async Task LogItemForSelectedDateAsync(FibreFoodItem item, double servings)
+    {
+        var timestamp = _selectedDate.Date == DateTime.Today
+            ? DateTime.Now
+            : _selectedDate.Date.Add(DateTime.Now.TimeOfDay);
+
+        var entry = new FibreLogEntry
+        {
+            FoodItemId = item.Id,
+            Name = item.Name,
+            Servings = servings,
+            FibreGramsPerServing = item.FibreGramsPerServing,
+            ServingLabel = item.ServingLabel,
+            IsEstimated = item.IsEstimated,
+            Timestamp = timestamp
+        };
+
+        await FibreService.AddLogEntryAsync(entry);
+    }
+
+    private async Task AdjustLogServingsAsync(FibreLogEntry log, double delta)
+    {
+        var updated = Math.Round(log.Servings + delta, 2);
+        if (updated < 0.5)
+            return;
+
+        log.Servings = updated;
+        await FibreService.UpdateLogEntryAsync(log);
+        _dayLogs = await FibreService.GetLogEntriesByDateAsync(_selectedDate);
+    }
+
+    private async Task DeleteLogEntryAsync(FibreLogEntry log)
+    {
+        await FibreService.DeleteLogEntryAsync(log.Id);
+        _dayLogs = await FibreService.GetLogEntriesByDateAsync(_selectedDate);
+        Snackbar.Add($"Removed {log.Name}", Severity.Info);
+    }
+
+    private async Task DeleteFoodItemAsync(FibreFoodItem item)
+    {
+        await FibreService.DeleteFoodItemAsync(item.Id);
+        _foodItems = await FibreService.GetFoodItemsAsync();
+        Snackbar.Add($"Deleted {item.Name} from saved foods", Severity.Info);
+    }
+
+    private string FormatSelectedDate()
+    {
+        if (_selectedDate.Date == DateTime.Today)
+            return $"Today — {_selectedDate:ddd, d MMM}";
+        if (_selectedDate.Date == DateTime.Today.AddDays(-1))
+            return $"Yesterday — {_selectedDate:ddd, d MMM}";
+        return _selectedDate.ToString("ddd, d MMM yyyy");
+    }
+
+    private string ShortDateLabel()
+    {
+        if (_selectedDate.Date == DateTime.Today)
+            return "Today";
+        if (_selectedDate.Date == DateTime.Today.AddDays(-1))
+            return "Yesterday";
+        return _selectedDate.ToString("d MMM");
+    }
+
+    public void Dispose()
+    {
+        SyncService.OnDataMerged -= OnDataMerged;
+    }
+}

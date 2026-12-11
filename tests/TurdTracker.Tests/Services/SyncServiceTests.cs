@@ -220,6 +220,52 @@ public class SyncServiceTests : IDisposable
         _sut.SyncStatus.Should().Be(SyncStatus.Synced);
     }
 
+    [Fact]
+    public async Task SyncAsync_SyncsFibreFoodItemsAndLogEntriesWithGoogleDrive()
+    {
+        // Arrange: signed in, local has a food item, remote has a log entry
+        _authService.IsSignedIn = true;
+        var fibreService = new FakeFibreService();
+        var localFood = new FibreFoodItem
+        {
+            Id = Guid.NewGuid(),
+            Name = "Oats",
+            FibreGramsPerServing = 4.0,
+            LastModified = DateTime.UtcNow
+        };
+        fibreService.SeedFoodItems(localFood);
+
+        var remoteLog = new FibreLogEntry
+        {
+            Id = Guid.NewGuid(),
+            Name = "Apple",
+            Servings = 1,
+            FibreGramsPerServing = 4.4,
+            Timestamp = DateTime.UtcNow,
+            LastModified = DateTime.UtcNow
+        };
+
+        _driveService.FindResult = ("file-1", "\"etag-1\"");
+        _driveService.DownloadResult = new SyncEnvelope
+        {
+            FibreLogEntries = [remoteLog]
+        };
+
+        using var sut = new SyncService(_diaryService, _authService, _driveService, fibreService);
+
+        // Act
+        await sut.SyncAsync();
+
+        // Assert: local got remote log, remote got local food + remote log
+        fibreService.MethodCalls.Should().Contain(nameof(IFibreService.ReplaceAllLogEntriesAsync));
+        (await fibreService.GetLogEntriesAsync()).Should().ContainSingle(l => l.Id == remoteLog.Id);
+
+        _driveService.LastUploadedEnvelope.Should().NotBeNull();
+        _driveService.LastUploadedEnvelope!.FibreFoodItems.Should().ContainSingle(i => i.Id == localFood.Id);
+        _driveService.LastUploadedEnvelope!.FibreLogEntries.Should().ContainSingle(l => l.Id == remoteLog.Id);
+        sut.SyncStatus.Should().Be(SyncStatus.Synced);
+    }
+
     #endregion
 
     #region SyncAsync — error handling and retry
