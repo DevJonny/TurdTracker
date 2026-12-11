@@ -380,12 +380,12 @@
                                 <MudIconButton Icon="@Icons.Material.Filled.Remove"
                                                Size="Size.Small"
                                                aria-label="@($"Decrease servings of {log.Name}")"
-                                               Disabled="@(log.Servings <= 0.5)"
-                                               OnClick="@(() => AdjustLogServingsAsync(log, -0.5))" />
+                                               Disabled="@(log.Servings <= 1)"
+                                               OnClick="@(() => AdjustLogServingsAsync(log, -1))" />
                                 <MudIconButton Icon="@Icons.Material.Filled.Add"
                                                Size="Size.Small"
                                                aria-label="@($"Increase servings of {log.Name}")"
-                                               OnClick="@(() => AdjustLogServingsAsync(log, 0.5))" />
+                                               OnClick="@(() => AdjustLogServingsAsync(log, 1))" />
                                 <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline"
                                                Size="Size.Small"
                                                Color="Color.Error"
@@ -657,7 +657,7 @@
     private async Task AdjustLogServingsAsync(FibreLogEntry log, double delta)
     {
         var updated = Math.Round(log.Servings + delta, 2);
-        if (updated < 0.5)
+        if (updated <= 0)
             return;
 
         log.Servings = updated;

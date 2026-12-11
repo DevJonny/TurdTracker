@@ -98,8 +98,8 @@ public class FibreTests : IAsyncDisposable
         var increaseBtn = cut.Find("button[aria-label='Increase servings of Apple']");
         increaseBtn.Click();
 
-        cut.WaitForState(() => cut.Markup.Contains("6g"));
-        cut.Markup.Should().Contain("6g");
+        cut.WaitForState(() => cut.Markup.Contains("8g"));
+        cut.Markup.Should().Contain("8g");
         _fibreService.MethodCalls.Should().Contain(nameof(IFibreService.UpdateLogEntryAsync));
     }
 
