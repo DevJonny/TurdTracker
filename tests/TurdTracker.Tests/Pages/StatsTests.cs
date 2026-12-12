@@ -14,6 +14,7 @@ public class StatsTests : IAsyncDisposable
 {
     private readonly BunitContext _ctx;
     private readonly FakeDiaryService _diaryService;
+    private readonly FakeFibreService _fibreService;
     private readonly FakeSyncService _syncService;
 
     public StatsTests()
@@ -23,9 +24,11 @@ public class StatsTests : IAsyncDisposable
         _ctx.Services.AddMudServices();
 
         _diaryService = new FakeDiaryService();
+        _fibreService = new FakeFibreService();
         _syncService = new FakeSyncService();
 
         _ctx.Services.AddSingleton<IDiaryService>(_diaryService);
+        _ctx.Services.AddSingleton<IFibreService>(_fibreService);
         _ctx.Services.AddSingleton<ISyncService>(_syncService);
     }
 
@@ -177,5 +180,61 @@ public class StatsTests : IAsyncDisposable
         // Firing OnDataMerged after dispose should not throw
         var act = () => _syncService.RaiseOnDataMerged();
         act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void FibreOverlay_AddsSecondSeriesToAllThreeCharts_WhenFibreLogsExist()
+    {
+        var today = DateTime.Today;
+        _diaryService.SeedEntries(
+            new DiaryEntry { BristolType = 4, Timestamp = today.AddHours(14) }
+        );
+        _fibreService.SeedLogEntries(
+            new FibreLogEntry
+            {
+                Name = "Porridge Oats",
+                Servings = 2,
+                FibreGramsPerServing = 5.0,
+                Timestamp = today.AddHours(8)
+            }
+        );
+
+        var cut = _ctx.Render<Stats>();
+
+        cut.Markup.Should().Contain("Fibre (×10g)");
+        cut.Markup.Should().Contain("Avg 24h Fibre (×10g)");
+
+        // Frequency chart (7 days × 2 series = 14 bars)
+        var firstChartSvg = cut.FindAll("svg.mud-chart-bar")[0];
+        firstChartSvg.QuerySelectorAll(".mud-chart-bar").Length.Should().Be(14);
+    }
+
+    [Fact]
+    public void FibreOverlayToggle_HidesFibreSeriesWhenTurnedOff()
+    {
+        var today = DateTime.Today;
+        _diaryService.SeedEntries(
+            new DiaryEntry { BristolType = 4, Timestamp = today.AddHours(14) }
+        );
+        _fibreService.SeedLogEntries(
+            new FibreLogEntry
+            {
+                Name = "Lentils",
+                Servings = 1,
+                FibreGramsPerServing = 8.0,
+                Timestamp = today.AddHours(12)
+            }
+        );
+
+        var cut = _ctx.Render<Stats>();
+        cut.Markup.Should().Contain("Avg 24h Fibre (×10g)");
+
+        // Turn off the fibre overlay switch
+        var toggle = cut.Find("input[type='checkbox']");
+        toggle.Change(false);
+
+        cut.Markup.Should().NotContain("Avg 24h Fibre (×10g)");
+        var firstChartSvg = cut.FindAll("svg.mud-chart-bar")[0];
+        firstChartSvg.QuerySelectorAll(".mud-chart-bar").Length.Should().Be(7);
     }
 }

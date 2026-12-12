@@ -2,13 +2,28 @@
 @using TurdTracker.Models
 @using MudBlazor.Charts
 @inject IDiaryService DiaryService
+@inject IFibreService FibreService
 @inject ISyncService SyncService
 @implements IDisposable
 
 <PageTitle>Stats</PageTitle>
 
 <MudContainer MaxWidth="MaxWidth.Small" Class="py-4">
-    <MudText Typo="Typo.h4" Class="mb-4">Stats</MudText>
+    <div class="d-flex align-center justify-space-between flex-wrap gap-2 mb-4">
+        <MudText Typo="Typo.h4">Stats</MudText>
+        <MudSwitch T="bool"
+                   Value="@_showFibreOverlay"
+                   ValueChanged="@OnShowFibreChanged"
+                   Color="Color.Secondary"
+                   Label="Fibre overlay (×10g)" />
+    </div>
+
+    @if (_showFibreOverlay && _fibreLogs.Count > 0)
+    {
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-3">
+            Fibre values are scaled in 10g units (e.g. 3.0 = 30g) to share the Y-axis with diary counts.
+        </MudText>
+    }
 
     <MudText Typo="Typo.h6" Class="mb-2">Frequency Over Time</MudText>
 
@@ -36,6 +51,12 @@
     <MudDivider Class="my-4" />
 
     <MudText Typo="Typo.h6" Class="mb-2">Bristol Type Distribution</MudText>
+    @if (_showFibreOverlay && _bristolFibreData.Any(d => d > 0))
+    {
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-2">
+            Fibre overlay shows average fibre logged in the 24 hours before each entry (×10g).
+        </MudText>
+    }
 
     @if (_bristolData.All(d => d == 0))
     {
@@ -55,8 +76,14 @@
     <MudDivider Class="my-4" />
 
     <MudText Typo="Typo.h6" Class="mb-2">Time of Day Patterns</MudText>
+    @if (_showFibreOverlay && _timeOfDayFibreData.Any(d => d > 0))
+    {
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-2">
+            Fibre overlay shows total fibre logged by hour of day (×10g).
+        </MudText>
+    }
 
-    @if (_timeOfDayData.All(d => d == 0))
+    @if (_timeOfDayData.All(d => d == 0) && (!_showFibreOverlay || _timeOfDayFibreData.All(d => d == 0)))
     {
         <MudText Color="Color.Secondary" Class="mb-4">No entries to display.</MudText>
     }
@@ -73,19 +100,27 @@
 </MudContainer>
 
 @code {
+    private const double FibreScaleDivisor = 10.0;
+
     private List<DiaryEntry> _entries = [];
+    private List<FibreLogEntry> _fibreLogs = [];
     private string _selectedRange = "7";
+    private bool _showFibreOverlay = true;
+
     private double[] _frequencyData = [];
+    private double[] _frequencyFibreData = [];
     private string[] _frequencyLabels = [];
     private List<ChartSeries<double>> _frequencySeries = [];
     private BarChartOptions _chartOptions = new() { YAxisTicks = 1 };
 
     private double[] _bristolData = new double[7];
+    private double[] _bristolFibreData = new double[7];
     private string[] _bristolLabels = ["Type 1", "Type 2", "Type 3", "Type 4", "Type 5", "Type 6", "Type 7"];
     private List<ChartSeries<double>> _bristolSeries = [];
     private BarChartOptions _bristolChartOptions = new() { YAxisTicks = 1 };
 
     private double[] _timeOfDayData = new double[24];
+    private double[] _timeOfDayFibreData = new double[24];
     private string[] _timeOfDayLabels = Enumerable.Range(0, 24).Select(h => h % 3 == 0 ? $"{h:D2}:00" : "").ToArray();
     private List<ChartSeries<double>> _timeOfDaySeries = [];
     private BarChartOptions _timeOfDayChartOptions = new() { YAxisTicks = 1 };
@@ -93,7 +128,18 @@
     protected override async Task OnInitializedAsync()
     {
         SyncService.OnDataMerged += OnDataMerged;
+        await LoadDataAndRebuildChartsAsync();
+    }
+
+    private async Task LoadDataAndRebuildChartsAsync()
+    {
         _entries = await DiaryService.GetAllAsync();
+        _fibreLogs = await FibreService.GetLogEntriesAsync();
+        RebuildAllCharts();
+    }
+
+    private void RebuildAllCharts()
+    {
         BuildFrequencyChart();
         BuildBristolDistribution();
         BuildTimeOfDayChart();
@@ -108,10 +154,7 @@
     {
         try
         {
-            _entries = await DiaryService.GetAllAsync();
-            BuildFrequencyChart();
-            BuildBristolDistribution();
-            BuildTimeOfDayChart();
+            await LoadDataAndRebuildChartsAsync();
             await InvokeAsync(StateHasChanged);
         }
         catch { }
@@ -122,35 +165,113 @@
         SyncService.OnDataMerged -= OnDataMerged;
     }
 
+    private void OnShowFibreChanged(bool value)
+    {
+        _showFibreOverlay = value;
+        RebuildAllCharts();
+    }
+
     private void BuildBristolDistribution()
     {
         _bristolData = new double[7];
+        _bristolFibreData = new double[7];
+
+        var fibreTotalsByType = new double[7];
+        var fibreCountsByType = new int[7];
+
         foreach (var entry in _entries)
         {
             if (entry.BristolType >= 1 && entry.BristolType <= 7)
             {
-                _bristolData[entry.BristolType - 1]++;
+                var idx = entry.BristolType - 1;
+                _bristolData[idx]++;
+
+                if (_fibreLogs.Count > 0)
+                {
+                    var windowStart = entry.Timestamp.AddHours(-24);
+                    var windowEnd = entry.Timestamp;
+                    double priorFibre = 0;
+                    bool hasPriorLogs = false;
+
+                    foreach (var log in _fibreLogs)
+                    {
+                        if (log.Timestamp >= windowStart && log.Timestamp <= windowEnd)
+                        {
+                            priorFibre += log.TotalFibreGrams;
+                            hasPriorLogs = true;
+                        }
+                    }
+
+                    if (hasPriorLogs)
+                    {
+                        fibreTotalsByType[idx] += priorFibre;
+                        fibreCountsByType[idx]++;
+                    }
+                }
             }
         }
 
-        _bristolSeries = new List<ChartSeries<double>>
+        for (int i = 0; i < 7; i++)
+        {
+            if (fibreCountsByType[i] > 0)
+            {
+                var avgGrams = fibreTotalsByType[i] / fibreCountsByType[i];
+                _bristolFibreData[i] = Math.Round(avgGrams / FibreScaleDivisor, 2);
+            }
+        }
+
+        var series = new List<ChartSeries<double>>
         {
             new ChartSeries<double> { Name = "Count", Data = _bristolData }
         };
+
+        if (_showFibreOverlay && _fibreLogs.Count > 0)
+        {
+            series.Add(new ChartSeries<double>
+            {
+                Name = "Avg 24h Fibre (×10g)",
+                Data = _bristolFibreData
+            });
+        }
+
+        _bristolSeries = series;
     }
 
     private void BuildTimeOfDayChart()
     {
         _timeOfDayData = new double[24];
+        _timeOfDayFibreData = new double[24];
+
         foreach (var entry in _entries)
         {
             _timeOfDayData[entry.Timestamp.Hour]++;
         }
 
-        _timeOfDaySeries = new List<ChartSeries<double>>
+        foreach (var log in _fibreLogs)
+        {
+            _timeOfDayFibreData[log.Timestamp.Hour] += log.TotalFibreGrams;
+        }
+
+        for (int h = 0; h < 24; h++)
+        {
+            _timeOfDayFibreData[h] = Math.Round(_timeOfDayFibreData[h] / FibreScaleDivisor, 2);
+        }
+
+        var series = new List<ChartSeries<double>>
         {
             new ChartSeries<double> { Name = "Entries", Data = _timeOfDayData }
         };
+
+        if (_showFibreOverlay && _fibreLogs.Count > 0)
+        {
+            series.Add(new ChartSeries<double>
+            {
+                Name = "Fibre (×10g)",
+                Data = _timeOfDayFibreData
+            });
+        }
+
+        _timeOfDaySeries = series;
     }
 
     private void OnRangeChanged(string value)
@@ -171,33 +292,51 @@
             .GroupBy(e => e.Timestamp.Date)
             .ToDictionary(g => g.Key, g => g.Count());
 
+        var fibreByDate = _fibreLogs
+            .Where(l => l.Timestamp.Date >= startDate && l.Timestamp.Date <= today)
+            .GroupBy(l => l.Timestamp.Date)
+            .ToDictionary(g => g.Key, g => g.Sum(l => l.TotalFibreGrams));
+
+        string fibreSeriesName;
+
         if (days <= 7)
         {
             _frequencyData = new double[days];
+            _frequencyFibreData = new double[days];
             _frequencyLabels = new string[days];
+            fibreSeriesName = "Fibre (×10g)";
+
             for (int i = 0; i < days; i++)
             {
                 var date = startDate.AddDays(i);
                 _frequencyLabels[i] = date.ToString("dd/MM");
                 _frequencyData[i] = entriesByDate.GetValueOrDefault(date, 0);
+                _frequencyFibreData[i] = Math.Round(fibreByDate.GetValueOrDefault(date, 0) / FibreScaleDivisor, 2);
             }
         }
         else if (days <= 30)
         {
             _frequencyData = new double[days];
+            _frequencyFibreData = new double[days];
             _frequencyLabels = new string[days];
+            fibreSeriesName = "Fibre (×10g)";
+
             for (int i = 0; i < days; i++)
             {
                 var date = startDate.AddDays(i);
                 _frequencyLabels[i] = i % 5 == 0 ? date.ToString("dd/MM") : "";
                 _frequencyData[i] = entriesByDate.GetValueOrDefault(date, 0);
+                _frequencyFibreData[i] = Math.Round(fibreByDate.GetValueOrDefault(date, 0) / FibreScaleDivisor, 2);
             }
         }
         else
         {
             var weeks = (int)Math.Ceiling(days / 7.0);
             _frequencyData = new double[weeks];
+            _frequencyFibreData = new double[weeks];
             _frequencyLabels = new string[weeks];
+            fibreSeriesName = "Avg Daily Fibre (×10g)";
+
             for (int w = 0; w < weeks; w++)
             {
                 var weekStart = startDate.AddDays(w * 7);
@@ -206,17 +345,35 @@
 
                 _frequencyLabels[w] = weekStart.ToString("dd/MM");
                 double count = 0;
+                double fibreTotal = 0;
+                int dayCount = 0;
                 for (var d = weekStart; d <= weekEnd; d = d.AddDays(1))
                 {
                     count += entriesByDate.GetValueOrDefault(d, 0);
+                    fibreTotal += fibreByDate.GetValueOrDefault(d, 0);
+                    dayCount++;
                 }
                 _frequencyData[w] = count;
+                _frequencyFibreData[w] = dayCount > 0
+                    ? Math.Round((fibreTotal / dayCount) / FibreScaleDivisor, 2)
+                    : 0;
             }
         }
 
-        _frequencySeries = new List<ChartSeries<double>>
+        var series = new List<ChartSeries<double>>
         {
             new ChartSeries<double> { Name = "Entries", Data = _frequencyData }
         };
+
+        if (_showFibreOverlay && _fibreLogs.Count > 0)
+        {
+            series.Add(new ChartSeries<double>
+            {
+                Name = fibreSeriesName,
+                Data = _frequencyFibreData
+            });
+        }
+
+        _frequencySeries = series;
     }
 }
