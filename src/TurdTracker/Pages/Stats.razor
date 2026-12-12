@@ -1,6 +1,6 @@
 @page "/stats"
 @using TurdTracker.Models
-@using MudBlazor.Charts
+@using TurdTracker.Components
 @inject IDiaryService DiaryService
 @inject IFibreService FibreService
 @inject ISyncService SyncService
@@ -9,121 +9,214 @@
 <PageTitle>Stats</PageTitle>
 
 <MudContainer MaxWidth="MaxWidth.Small" Class="py-4">
-    <div class="d-flex align-center justify-space-between flex-wrap gap-2 mb-4">
+    <div class="d-flex align-center justify-space-between flex-wrap gap-2 mb-3">
         <MudText Typo="Typo.h4">Stats</MudText>
-        <MudSwitch T="bool"
-                   Value="@_showFibreOverlay"
-                   ValueChanged="@OnShowFibreChanged"
-                   Color="Color.Secondary"
-                   Label="Fibre overlay (×10g)" />
+        <div class="d-flex align-center flex-wrap gap-3">
+            <MudSwitch T="bool"
+                       Value="@_showFibreOverlay"
+                       ValueChanged="@OnShowFibreChanged"
+                       Color="Color.Secondary"
+                       Label="Fibre overlay" />
+            @if (_showFibreOverlay && _fibreLogs.Count > 0)
+            {
+                <MudSwitch T="bool"
+                           Value="@_showTargetLine"
+                           ValueChanged="@OnShowTargetChanged"
+                           Color="Color.Success"
+                           Label="@($"{_dailyFibreGoal:0.#}g target")" />
+            }
+        </div>
     </div>
 
-    @if (_showFibreOverlay && _fibreLogs.Count > 0)
-    {
+    <div class="stats-legend mb-4">
+        <span class="stats-legend-item">
+            <span class="stats-legend-swatch stats-swatch-bar"></span>
+            <span>Entries (Left axis)</span>
+        </span>
+        @if (_showFibreOverlay && _fibreLogs.Count > 0)
+        {
+            <span class="stats-legend-item">
+                <span class="stats-legend-swatch stats-swatch-line"></span>
+                <span>Fibre in grams (Right axis)</span>
+            </span>
+            @if (_showTargetLine)
+            {
+                <span class="stats-legend-item">
+                    <span class="stats-legend-swatch stats-swatch-target"></span>
+                    <span>@($"{_dailyFibreGoal:0.#}g daily target")</span>
+                </span>
+            }
+        }
+    </div>
+
+    @* Chart 1: Frequency Over Time *@
+    <MudPaper Class="pa-4 mb-4" Elevation="1">
+        <div class="d-flex align-center justify-space-between flex-wrap gap-2 mb-2">
+            <div>
+                <MudText Typo="Typo.h6">Frequency Over Time</MudText>
+                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                    @GetFrequencySubtitle()
+                </MudText>
+            </div>
+        </div>
+
+        <div class="d-flex align-center justify-space-between flex-wrap gap-2 mb-3">
+            <MudChipSet T="string" SelectionMode="SelectionMode.SingleSelection" SelectedValue="@_selectedRange" SelectedValueChanged="OnRangeChanged">
+                <MudChip T="string" Value="@("7")">Last 7 days</MudChip>
+                <MudChip T="string" Value="@("30")">Last 30 days</MudChip>
+                <MudChip T="string" Value="@("90")">Last 90 days</MudChip>
+            </MudChipSet>
+
+            @if (_showFibreOverlay && _fibreLogs.Count > 0 && _selectedRange != "90")
+            {
+                <MudButton Variant="@(_lagFibreByOneDay ? Variant.Filled : Variant.Outlined)"
+                           Color="@(_lagFibreByOneDay ? Color.Secondary : Color.Default)"
+                           Size="Size.Small"
+                           OnClick="@ToggleLagFibre">
+                    @(_lagFibreByOneDay ? "+1d lag: On" : "+1d lag: Off")
+                </MudButton>
+            }
+        </div>
+
+        @if (_frequencyPoints.Count == 0)
+        {
+            <MudText Color="Color.Secondary">No entries in the selected range.</MudText>
+        }
+        else
+        {
+            <ComboChart Data="@_frequencyPoints"
+                        ShowLine="@(_showFibreOverlay && _fibreLogs.Count > 0)"
+                        TargetLineValue="@(_showTargetLine ? _dailyFibreGoal : null)"
+                        TargetLineLabel="@($"{_dailyFibreGoal:0.#}g goal")"
+                        XLabelStep="@(_selectedRange == "30" ? 5 : 1)"
+                        BarSeriesName="Entries"
+                        LineSeriesName="@_frequencyFibreLabel"
+                        AriaLabel="Frequency over time chart" />
+        }
+    </MudPaper>
+
+    @* Chart 2: Bristol Type Distribution *@
+    <MudPaper Class="pa-4 mb-4" Elevation="1">
+        <MudText Typo="Typo.h6">Bristol Type Distribution</MudText>
         <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-3">
-            Fibre values are scaled in 10g units (e.g. 3.0 = 30g) to share the Y-axis with diary counts.
+            @(_showFibreOverlay && _fibreLogs.Count > 0
+                ? "Entry count (bars) vs. average fibre logged in the 24 hours before each entry (line)"
+                : "Entry count across Bristol Stool Scale types 1–7")
         </MudText>
-    }
 
-    <MudText Typo="Typo.h6" Class="mb-2">Frequency Over Time</MudText>
+        @if (_entries.Count == 0)
+        {
+            <MudText Color="Color.Secondary">No entries to display.</MudText>
+        }
+        else
+        {
+            <div class="bristol-insight-grid mb-3">
+                <div class="bristol-insight-card">
+                    <div class="bristol-insight-label bristol-hard">
+                        <span class="bristol-dot"></span>
+                        Hard (1–2)
+                    </div>
+                    <div class="bristol-insight-value">@FormatInsightFibre(_hardZoneAvgFibre)</div>
+                    <div class="bristol-insight-sub">@($"{_hardZoneCount} {(_hardZoneCount == 1 ? "log" : "logs")}")</div>
+                </div>
+                <div class="bristol-insight-card bristol-insight-ideal">
+                    <div class="bristol-insight-label bristol-ideal">
+                        <span class="bristol-dot"></span>
+                        Ideal (3–4)
+                    </div>
+                    <div class="bristol-insight-value">@FormatInsightFibre(_idealZoneAvgFibre)</div>
+                    <div class="bristol-insight-sub">@($"{_idealZoneCount} {(_idealZoneCount == 1 ? "log" : "logs")}")</div>
+                </div>
+                <div class="bristol-insight-card">
+                    <div class="bristol-insight-label bristol-loose">
+                        <span class="bristol-dot"></span>
+                        Loose (5–7)
+                    </div>
+                    <div class="bristol-insight-value">@FormatInsightFibre(_looseZoneAvgFibre)</div>
+                    <div class="bristol-insight-sub">@($"{_looseZoneCount} {(_looseZoneCount == 1 ? "log" : "logs")}")</div>
+                </div>
+            </div>
 
-    <MudChipSet T="string" SelectionMode="SelectionMode.SingleSelection" SelectedValue="@_selectedRange" SelectedValueChanged="OnRangeChanged" Class="mb-4">
-        <MudChip T="string" Value="@("7")">Last 7 days</MudChip>
-        <MudChip T="string" Value="@("30")">Last 30 days</MudChip>
-        <MudChip T="string" Value="@("90")">Last 90 days</MudChip>
-    </MudChipSet>
+            <ComboChart Data="@_bristolPoints"
+                        ShowLine="@(_showFibreOverlay && _fibreLogs.Count > 0)"
+                        TargetLineValue="@(_showTargetLine ? _dailyFibreGoal : null)"
+                        TargetLineLabel="@($"{_dailyFibreGoal:0.#}g goal")"
+                        HighlightStartIndex="2"
+                        HighlightEndIndex="3"
+                        BarSeriesName="Count"
+                        LineSeriesName="Avg 24h Fibre"
+                        AriaLabel="Bristol type distribution chart" />
+        }
+    </MudPaper>
 
-    @if (_frequencyData.Length == 0)
-    {
-        <MudText Color="Color.Secondary" Class="mb-4">No entries in the selected range.</MudText>
-    }
-    else
-    {
-        <MudChart T="double"
-                  ChartType="ChartType.Bar"
-                  ChartSeries="@_frequencySeries"
-                  ChartLabels="@_frequencyLabels"
-                  Width="100%"
-                  Height="300px"
-                  ChartOptions="@_chartOptions" Class="mb-4" />
-    }
+    @* Chart 3: Time of Day Patterns *@
+    <MudPaper Class="pa-4 mb-4" Elevation="1">
+        <div class="d-flex align-center justify-space-between flex-wrap gap-2 mb-3">
+            <div>
+                <MudText Typo="Typo.h6">Time of Day Patterns</MudText>
+                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                    @(_showFibreOverlay && _fibreLogs.Count > 0
+                        ? "Entries (bars) vs. average daily fibre logged by time window (area)"
+                        : "Entries logged by time of day")
+                </MudText>
+            </div>
+            <MudChipSet T="string" SelectionMode="SelectionMode.SingleSelection" SelectedValue="@_todBucketMode" SelectedValueChanged="OnTodBucketModeChanged">
+                <MudChip T="string" Value="@("2h")" Size="Size.Small">2h buckets</MudChip>
+                <MudChip T="string" Value="@("1h")" Size="Size.Small">Hourly</MudChip>
+            </MudChipSet>
+        </div>
 
-    <MudDivider Class="my-4" />
-
-    <MudText Typo="Typo.h6" Class="mb-2">Bristol Type Distribution</MudText>
-    @if (_showFibreOverlay && _bristolFibreData.Any(d => d > 0))
-    {
-        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-2">
-            Fibre overlay shows average fibre logged in the 24 hours before each entry (×10g).
-        </MudText>
-    }
-
-    @if (_bristolData.All(d => d == 0))
-    {
-        <MudText Color="Color.Secondary" Class="mb-4">No entries to display.</MudText>
-    }
-    else
-    {
-        <MudChart T="double"
-                  ChartType="ChartType.Bar"
-                  ChartSeries="@_bristolSeries"
-                  ChartLabels="@_bristolLabels"
-                  Width="100%"
-                  Height="300px"
-                  ChartOptions="@_bristolChartOptions" Class="mb-4" />
-    }
-
-    <MudDivider Class="my-4" />
-
-    <MudText Typo="Typo.h6" Class="mb-2">Time of Day Patterns</MudText>
-    @if (_showFibreOverlay && _timeOfDayFibreData.Any(d => d > 0))
-    {
-        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-2">
-            Fibre overlay shows total fibre logged by hour of day (×10g).
-        </MudText>
-    }
-
-    @if (_timeOfDayData.All(d => d == 0) && (!_showFibreOverlay || _timeOfDayFibreData.All(d => d == 0)))
-    {
-        <MudText Color="Color.Secondary" Class="mb-4">No entries to display.</MudText>
-    }
-    else
-    {
-        <MudChart T="double"
-                  ChartType="ChartType.Bar"
-                  ChartSeries="@_timeOfDaySeries"
-                  ChartLabels="@_timeOfDayLabels"
-                  Width="100%"
-                  Height="300px"
-                  ChartOptions="@_timeOfDayChartOptions" Class="mb-4" />
-    }
+        @if (_entries.Count == 0 && (!_showFibreOverlay || _fibreLogs.Count == 0))
+        {
+            <MudText Color="Color.Secondary">No entries to display.</MudText>
+        }
+        else
+        {
+            <ComboChart Data="@_timeOfDayPoints"
+                        ShowLine="@(_showFibreOverlay && _fibreLogs.Count > 0)"
+                        FillArea="true"
+                        XLabelStep="@(_todBucketMode == "2h" ? 2 : 3)"
+                        BarSeriesName="Entries"
+                        LineSeriesName="Avg Fibre"
+                        AriaLabel="Time of day patterns chart" />
+        }
+    </MudPaper>
 </MudContainer>
 
 @code {
-    private const double FibreScaleDivisor = 10.0;
+    private static readonly string[] BristolFullLabels =
+    [
+        "Type 1 (Hard lumps)",
+        "Type 2 (Lumpy sausage)",
+        "Type 3 (Cracked sausage)",
+        "Type 4 (Smooth & soft)",
+        "Type 5 (Soft blobs)",
+        "Type 6 (Mushy)",
+        "Type 7 (Liquid)"
+    ];
 
     private List<DiaryEntry> _entries = [];
     private List<FibreLogEntry> _fibreLogs = [];
+    private double _dailyFibreGoal = 30.0;
+
     private string _selectedRange = "7";
     private bool _showFibreOverlay = true;
+    private bool _showTargetLine = true;
+    private bool _lagFibreByOneDay;
+    private string _todBucketMode = "2h";
 
-    private double[] _frequencyData = [];
-    private double[] _frequencyFibreData = [];
-    private string[] _frequencyLabels = [];
-    private List<ChartSeries<double>> _frequencySeries = [];
-    private BarChartOptions _chartOptions = new() { YAxisTicks = 1 };
+    private List<ComboChartPoint> _frequencyPoints = [];
+    private string _frequencyFibreLabel = "Fibre";
 
-    private double[] _bristolData = new double[7];
-    private double[] _bristolFibreData = new double[7];
-    private string[] _bristolLabels = ["Type 1", "Type 2", "Type 3", "Type 4", "Type 5", "Type 6", "Type 7"];
-    private List<ChartSeries<double>> _bristolSeries = [];
-    private BarChartOptions _bristolChartOptions = new() { YAxisTicks = 1 };
+    private List<ComboChartPoint> _bristolPoints = [];
+    private int _hardZoneCount;
+    private int _idealZoneCount;
+    private int _looseZoneCount;
+    private double? _hardZoneAvgFibre;
+    private double? _idealZoneAvgFibre;
+    private double? _looseZoneAvgFibre;
 
-    private double[] _timeOfDayData = new double[24];
-    private double[] _timeOfDayFibreData = new double[24];
-    private string[] _timeOfDayLabels = Enumerable.Range(0, 24).Select(h => h % 3 == 0 ? $"{h:D2}:00" : "").ToArray();
-    private List<ChartSeries<double>> _timeOfDaySeries = [];
-    private BarChartOptions _timeOfDayChartOptions = new() { YAxisTicks = 1 };
+    private List<ComboChartPoint> _timeOfDayPoints = [];
 
     protected override async Task OnInitializedAsync()
     {
@@ -135,6 +228,8 @@
     {
         _entries = await DiaryService.GetAllAsync();
         _fibreLogs = await FibreService.GetLogEntriesAsync();
+        var goal = await FibreService.GetDailyGoalAsync();
+        _dailyFibreGoal = goal > 0 ? goal : 30.0;
         RebuildAllCharts();
     }
 
@@ -171,107 +266,15 @@
         RebuildAllCharts();
     }
 
-    private void BuildBristolDistribution()
+    private void OnShowTargetChanged(bool value)
     {
-        _bristolData = new double[7];
-        _bristolFibreData = new double[7];
-
-        var fibreTotalsByType = new double[7];
-        var fibreCountsByType = new int[7];
-
-        foreach (var entry in _entries)
-        {
-            if (entry.BristolType >= 1 && entry.BristolType <= 7)
-            {
-                var idx = entry.BristolType - 1;
-                _bristolData[idx]++;
-
-                if (_fibreLogs.Count > 0)
-                {
-                    var windowStart = entry.Timestamp.AddHours(-24);
-                    var windowEnd = entry.Timestamp;
-                    double priorFibre = 0;
-                    bool hasPriorLogs = false;
-
-                    foreach (var log in _fibreLogs)
-                    {
-                        if (log.Timestamp >= windowStart && log.Timestamp <= windowEnd)
-                        {
-                            priorFibre += log.TotalFibreGrams;
-                            hasPriorLogs = true;
-                        }
-                    }
-
-                    if (hasPriorLogs)
-                    {
-                        fibreTotalsByType[idx] += priorFibre;
-                        fibreCountsByType[idx]++;
-                    }
-                }
-            }
-        }
-
-        for (int i = 0; i < 7; i++)
-        {
-            if (fibreCountsByType[i] > 0)
-            {
-                var avgGrams = fibreTotalsByType[i] / fibreCountsByType[i];
-                _bristolFibreData[i] = Math.Round(avgGrams / FibreScaleDivisor, 2);
-            }
-        }
-
-        var series = new List<ChartSeries<double>>
-        {
-            new ChartSeries<double> { Name = "Count", Data = _bristolData }
-        };
-
-        if (_showFibreOverlay && _fibreLogs.Count > 0)
-        {
-            series.Add(new ChartSeries<double>
-            {
-                Name = "Avg 24h Fibre (×10g)",
-                Data = _bristolFibreData
-            });
-        }
-
-        _bristolSeries = series;
+        _showTargetLine = value;
     }
 
-    private void BuildTimeOfDayChart()
+    private void ToggleLagFibre()
     {
-        _timeOfDayData = new double[24];
-        _timeOfDayFibreData = new double[24];
-
-        foreach (var entry in _entries)
-        {
-            _timeOfDayData[entry.Timestamp.Hour]++;
-        }
-
-        foreach (var log in _fibreLogs)
-        {
-            _timeOfDayFibreData[log.Timestamp.Hour] += log.TotalFibreGrams;
-        }
-
-        for (int h = 0; h < 24; h++)
-        {
-            _timeOfDayFibreData[h] = Math.Round(_timeOfDayFibreData[h] / FibreScaleDivisor, 2);
-        }
-
-        var series = new List<ChartSeries<double>>
-        {
-            new ChartSeries<double> { Name = "Entries", Data = _timeOfDayData }
-        };
-
-        if (_showFibreOverlay && _fibreLogs.Count > 0)
-        {
-            series.Add(new ChartSeries<double>
-            {
-                Name = "Fibre (×10g)",
-                Data = _timeOfDayFibreData
-            });
-        }
-
-        _timeOfDaySeries = series;
+        _lagFibreByOneDay = !_lagFibreByOneDay;
+        BuildFrequencyChart();
     }
 
     private void OnRangeChanged(string value)
@@ -281,11 +284,36 @@
         BuildFrequencyChart();
     }
 
+    private void OnTodBucketModeChanged(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return;
+        _todBucketMode = value;
+        BuildTimeOfDayChart();
+    }
+
+    private string GetFrequencySubtitle()
+    {
+        if (!_showFibreOverlay || _fibreLogs.Count == 0)
+            return _selectedRange == "90" ? "Weekly entry totals" : "Daily entry counts";
+
+        if (_selectedRange == "90")
+            return "Weekly entries (bars) vs. average daily fibre (line)";
+
+        return _lagFibreByOneDay
+            ? "Daily entries (bars) vs. previous day's fibre intake in grams (line)"
+            : "Daily entries (bars) vs. total daily fibre in grams (line)";
+    }
+
+    private static string FormatInsightFibre(double? avgGrams)
+        => avgGrams.HasValue ? $"{avgGrams.Value:0.#}g" : "—";
+
     private void BuildFrequencyChart()
     {
         var days = int.Parse(_selectedRange);
         var today = DateTime.Today;
         var startDate = today.AddDays(-(days - 1));
+        var fibreStartDate = startDate.AddDays(-1);
+        var hasFibre = _fibreLogs.Count > 0;
 
         var entriesByDate = _entries
             .Where(e => e.Timestamp.Date >= startDate && e.Timestamp.Date <= today)
@@ -293,49 +321,34 @@
             .ToDictionary(g => g.Key, g => g.Count());
 
         var fibreByDate = _fibreLogs
-            .Where(l => l.Timestamp.Date >= startDate && l.Timestamp.Date <= today)
+            .Where(l => l.Timestamp.Date >= fibreStartDate && l.Timestamp.Date <= today)
             .GroupBy(l => l.Timestamp.Date)
             .ToDictionary(g => g.Key, g => g.Sum(l => l.TotalFibreGrams));
 
-        string fibreSeriesName;
+        var points = new List<ComboChartPoint>();
 
-        if (days <= 7)
+        if (days <= 30)
         {
-            _frequencyData = new double[days];
-            _frequencyFibreData = new double[days];
-            _frequencyLabels = new string[days];
-            fibreSeriesName = "Fibre (×10g)";
+            _frequencyFibreLabel = _lagFibreByOneDay ? "Prior Day Fibre" : "Fibre";
 
             for (int i = 0; i < days; i++)
             {
                 var date = startDate.AddDays(i);
-                _frequencyLabels[i] = date.ToString("dd/MM");
-                _frequencyData[i] = entriesByDate.GetValueOrDefault(date, 0);
-                _frequencyFibreData[i] = Math.Round(fibreByDate.GetValueOrDefault(date, 0) / FibreScaleDivisor, 2);
-            }
-        }
-        else if (days <= 30)
-        {
-            _frequencyData = new double[days];
-            _frequencyFibreData = new double[days];
-            _frequencyLabels = new string[days];
-            fibreSeriesName = "Fibre (×10g)";
+                var fibreDate = _lagFibreByOneDay ? date.AddDays(-1) : date;
+                var count = entriesByDate.GetValueOrDefault(date, 0);
+                double? fibre = hasFibre ? Math.Round(fibreByDate.GetValueOrDefault(fibreDate, 0), 1) : null;
 
-            for (int i = 0; i < days; i++)
-            {
-                var date = startDate.AddDays(i);
-                _frequencyLabels[i] = i % 5 == 0 ? date.ToString("dd/MM") : "";
-                _frequencyData[i] = entriesByDate.GetValueOrDefault(date, 0);
-                _frequencyFibreData[i] = Math.Round(fibreByDate.GetValueOrDefault(date, 0) / FibreScaleDivisor, 2);
+                points.Add(new ComboChartPoint(
+                    Label: date.ToString("dd/MM"),
+                    BarValue: count,
+                    LineValue: fibre,
+                    TooltipLabel: date.ToString("ddd dd MMM")));
             }
         }
         else
         {
             var weeks = (int)Math.Ceiling(days / 7.0);
-            _frequencyData = new double[weeks];
-            _frequencyFibreData = new double[weeks];
-            _frequencyLabels = new string[weeks];
-            fibreSeriesName = "Avg Daily Fibre (×10g)";
+            _frequencyFibreLabel = "Avg Daily Fibre";
 
             for (int w = 0; w < weeks; w++)
             {
@@ -343,7 +356,6 @@
                 var weekEnd = weekStart.AddDays(6);
                 if (weekEnd > today) weekEnd = today;
 
-                _frequencyLabels[w] = weekStart.ToString("dd/MM");
                 double count = 0;
                 double fibreTotal = 0;
                 int dayCount = 0;
@@ -353,27 +365,155 @@
                     fibreTotal += fibreByDate.GetValueOrDefault(d, 0);
                     dayCount++;
                 }
-                _frequencyData[w] = count;
-                _frequencyFibreData[w] = dayCount > 0
-                    ? Math.Round((fibreTotal / dayCount) / FibreScaleDivisor, 2)
-                    : 0;
+
+                double? avgDailyFibre = hasFibre && dayCount > 0
+                    ? Math.Round(fibreTotal / dayCount, 1)
+                    : null;
+
+                points.Add(new ComboChartPoint(
+                    Label: weekStart.ToString("dd/MM"),
+                    BarValue: count,
+                    LineValue: avgDailyFibre,
+                    TooltipLabel: $"{weekStart:dd MMM} – {weekEnd:dd MMM}"));
             }
         }
 
-        var series = new List<ChartSeries<double>>
-        {
-            new ChartSeries<double> { Name = "Entries", Data = _frequencyData }
-        };
+        _frequencyPoints = points;
+    }
 
-        if (_showFibreOverlay && _fibreLogs.Count > 0)
+    private void BuildBristolDistribution()
+    {
+        var counts = new int[7];
+        var fibreTotalsByType = new double[7];
+        var fibreCountsByType = new int[7];
+        var hasFibre = _fibreLogs.Count > 0;
+
+        foreach (var entry in _entries)
         {
-            series.Add(new ChartSeries<double>
+            if (entry.BristolType is < 1 or > 7) continue;
+
+            var idx = entry.BristolType - 1;
+            counts[idx]++;
+
+            if (hasFibre)
             {
-                Name = fibreSeriesName,
-                Data = _frequencyFibreData
-            });
+                var windowStart = entry.Timestamp.AddHours(-24);
+                var windowEnd = entry.Timestamp;
+                double priorFibre = 0;
+                bool hasPriorLogs = false;
+
+                foreach (var log in _fibreLogs)
+                {
+                    if (log.Timestamp >= windowStart && log.Timestamp <= windowEnd)
+                    {
+                        priorFibre += log.TotalFibreGrams;
+                        hasPriorLogs = true;
+                    }
+                }
+
+                if (hasPriorLogs)
+                {
+                    fibreTotalsByType[idx] += priorFibre;
+                    fibreCountsByType[idx]++;
+                }
+            }
         }
 
-        _frequencySeries = series;
+        _hardZoneCount = counts[0] + counts[1];
+        _idealZoneCount = counts[2] + counts[3];
+        _looseZoneCount = counts[4] + counts[5] + counts[6];
+
+        _hardZoneAvgFibre = ComputeZoneAvg(fibreTotalsByType, fibreCountsByType, 0, 1);
+        _idealZoneAvgFibre = ComputeZoneAvg(fibreTotalsByType, fibreCountsByType, 2, 3);
+        _looseZoneAvgFibre = ComputeZoneAvg(fibreTotalsByType, fibreCountsByType, 4, 6);
+
+        var points = new List<ComboChartPoint>(7);
+        for (int i = 0; i < 7; i++)
+        {
+            double? avgGrams = hasFibre
+                ? (fibreCountsByType[i] > 0 ? Math.Round(fibreTotalsByType[i] / fibreCountsByType[i], 1) : 0.0)
+                : null;
+
+            points.Add(new ComboChartPoint(
+                Label: $"Type {i + 1}",
+                BarValue: counts[i],
+                LineValue: avgGrams,
+                TooltipLabel: BristolFullLabels[i],
+                HighlightBar: i is 2 or 3));
+        }
+
+        _bristolPoints = points;
+    }
+
+    private static double? ComputeZoneAvg(double[] totals, int[] counts, int startIdx, int endIdx)
+    {
+        double sum = 0;
+        int n = 0;
+        for (int i = startIdx; i <= endIdx; i++)
+        {
+            sum += totals[i];
+            n += counts[i];
+        }
+        return n > 0 ? Math.Round(sum / n, 1) : null;
+    }
+
+    private void BuildTimeOfDayChart()
+    {
+        var hourlyEntries = new int[24];
+        var hourlyFibre = new double[24];
+        var hasFibre = _fibreLogs.Count > 0;
+
+        foreach (var entry in _entries)
+        {
+            hourlyEntries[entry.Timestamp.Hour]++;
+        }
+
+        var distinctFibreDays = 0;
+        if (hasFibre)
+        {
+            var dates = new HashSet<DateTime>();
+            foreach (var log in _fibreLogs)
+            {
+                hourlyFibre[log.Timestamp.Hour] += log.TotalFibreGrams;
+                dates.Add(log.Timestamp.Date);
+            }
+            distinctFibreDays = Math.Max(1, dates.Count);
+        }
+
+        var points = new List<ComboChartPoint>();
+
+        if (_todBucketMode == "2h")
+        {
+            for (int h = 0; h < 24; h += 2)
+            {
+                var entries = hourlyEntries[h] + hourlyEntries[h + 1];
+                double? avgFibre = hasFibre
+                    ? Math.Round((hourlyFibre[h] + hourlyFibre[h + 1]) / distinctFibreDays, 1)
+                    : null;
+
+                points.Add(new ComboChartPoint(
+                    Label: $"{h:D2}:00",
+                    BarValue: entries,
+                    LineValue: avgFibre,
+                    TooltipLabel: $"{h:D2}:00–{h + 2:D2}:00"));
+            }
+        }
+        else
+        {
+            for (int h = 0; h < 24; h++)
+            {
+                double? avgFibre = hasFibre
+                    ? Math.Round(hourlyFibre[h] / distinctFibreDays, 1)
+                    : null;
+
+                points.Add(new ComboChartPoint(
+                    Label: $"{h:D2}:00",
+                    BarValue: hourlyEntries[h],
+                    LineValue: avgFibre,
+                    TooltipLabel: $"{h:D2}:00–{h + 1:D2}:00"));
+            }
+        }
+
+        _timeOfDayPoints = points;
     }
 }

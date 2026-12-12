@@ -1,0 +1,141 @@
+.combo-chart-wrapper {
+    position: relative;
+    width: 100%;
+    overflow-x: auto;
+}
+
+.combo-chart-svg {
+    width: 100%;
+    min-width: 300px;
+    height: auto;
+    display: block;
+    user-select: none;
+}
+
+.combo-grid {
+    stroke: var(--mud-palette-lines-default);
+    stroke-width: 1;
+    stroke-opacity: 0.6;
+}
+
+.combo-axis-label {
+    font-size: 12px;
+    fill: var(--mud-palette-text-secondary);
+}
+
+.combo-axis-label-right {
+    fill: var(--mud-palette-secondary);
+}
+
+.combo-highlight-zone {
+    fill: var(--mud-palette-success);
+    fill-opacity: 0.09;
+}
+
+.combo-bar {
+    fill: var(--mud-palette-primary);
+    fill-opacity: 0.72;
+    transition: fill-opacity 0.15s ease;
+}
+
+.combo-bar-highlight {
+    fill: var(--mud-palette-success);
+    fill-opacity: 0.72;
+}
+
+.combo-bar-active {
+    fill-opacity: 0.96;
+}
+
+.combo-area {
+    fill: var(--mud-palette-secondary);
+    fill-opacity: 0.16;
+}
+
+.combo-line {
+    fill: none;
+    stroke: var(--mud-palette-secondary);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.combo-dot {
+    fill: var(--mud-palette-surface);
+    stroke: var(--mud-palette-secondary);
+    stroke-width: 2;
+}
+
+.combo-dot-active {
+    stroke-width: 2.5;
+}
+
+.combo-target-line {
+    stroke: var(--mud-palette-success);
+    stroke-width: 1.5;
+    stroke-dasharray: 5 4;
+    stroke-opacity: 0.85;
+}
+
+.combo-target-label {
+    font-size: 12px;
+    font-weight: 500;
+    fill: var(--mud-palette-success);
+}
+
+.combo-hit-col {
+    cursor: crosshair;
+}
+
+.combo-tooltip {
+    position: absolute;
+    top: 6px;
+    z-index: 10;
+    pointer-events: none;
+    background: var(--mud-palette-background);
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
+    line-height: 1.4;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+    min-width: 130px;
+    white-space: nowrap;
+}
+
+.combo-tooltip-center {
+    transform: translateX(-50%);
+}
+
+.combo-tooltip-left {
+    transform: translateX(-15%);
+}
+
+.combo-tooltip-right {
+    transform: translateX(-85%);
+}
+
+.combo-tooltip-title {
+    font-weight: 600;
+    color: var(--mud-palette-text-primary);
+    margin-bottom: 2px;
+}
+
+.combo-tooltip-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    color: var(--mud-palette-text-secondary);
+}
+
+.combo-tooltip-row strong {
+    color: var(--mud-palette-text-primary);
+}
+
+.combo-tooltip-line {
+    color: var(--mud-palette-secondary);
+}
+
+.combo-tooltip-line strong {
+    color: var(--mud-palette-secondary);
+}

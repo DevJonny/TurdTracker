@@ -49,38 +49,51 @@ public class StatsTests : IAsyncDisposable
 
         var cut = _ctx.Render<Stats>();
 
-        // Default range is 7 days — frequency chart should have 7 x-axis labels
-        var xAxisLabels = cut.FindAll("svg.mud-chart-bar text");
-        // 7 x-axis labels + y-axis label(s) = the frequency chart renders with data
         cut.Markup.Should().Contain("Frequency Over Time");
 
-        // Bar chart SVGs should be rendered
-        var svgs = cut.FindAll("svg.mud-chart-bar");
-        svgs.Count.Should().BeGreaterThanOrEqualTo(1);
+        var svgs = cut.FindAll("svg.combo-chart-svg");
+        svgs.Count.Should().Be(3);
+
+        // Default range is 7 days — frequency chart renders 7 bars
+        svgs[0].QuerySelectorAll(".combo-bar").Length.Should().Be(7);
     }
 
     [Fact]
-    public void BristolDistribution_TalliesTypes1Through7()
+    public void BristolDistribution_TalliesTypes1Through7_AndShowsInsightSummary()
     {
+        var today = DateTime.Today;
         _diaryService.SeedEntries(
-            new DiaryEntry { BristolType = 1, Timestamp = DateTime.Today.AddHours(8) },
-            new DiaryEntry { BristolType = 1, Timestamp = DateTime.Today.AddHours(9) },
-            new DiaryEntry { BristolType = 3, Timestamp = DateTime.Today.AddHours(10) },
-            new DiaryEntry { BristolType = 7, Timestamp = DateTime.Today.AddHours(11) }
+            new DiaryEntry { BristolType = 1, Timestamp = today.AddHours(8) },
+            new DiaryEntry { BristolType = 1, Timestamp = today.AddHours(9) },
+            new DiaryEntry { BristolType = 3, Timestamp = today.AddHours(10) },
+            new DiaryEntry { BristolType = 7, Timestamp = today.AddHours(11) }
+        );
+        _fibreService.SeedLogEntries(
+            new FibreLogEntry
+            {
+                Name = "Porridge",
+                Servings = 2,
+                FibreGramsPerServing = 6.0,
+                Timestamp = today.AddHours(7)
+            }
         );
 
         var cut = _ctx.Render<Stats>();
 
-        // Bristol distribution section should render chart, not "No entries to display."
         cut.Markup.Should().Contain("Bristol Type Distribution");
-        // With entries, the Bristol chart renders (not the empty message)
-        // The labels "Type 1" through "Type 7" should appear in x-axis
         cut.Markup.Should().Contain("Type 1");
         cut.Markup.Should().Contain("Type 7");
+
+        // Summary insight cards for Hard (1-2), Ideal (3-4), Loose (5-7)
+        cut.Markup.Should().Contain("Hard (1–2)");
+        cut.Markup.Should().Contain("Ideal (3–4)");
+        cut.Markup.Should().Contain("Loose (5–7)");
+        cut.Markup.Should().Contain("2 logs");
+        cut.Markup.Should().Contain("12g");
     }
 
     [Fact]
-    public void TimeOfDayChart_BucketsEntriesByHour()
+    public void TimeOfDayChart_DefaultsTo2hBuckets_AndSwitchesToHourly()
     {
         _diaryService.SeedEntries(
             new DiaryEntry { BristolType = 3, Timestamp = DateTime.Today.AddHours(6) },
@@ -90,18 +103,22 @@ public class StatsTests : IAsyncDisposable
 
         var cut = _ctx.Render<Stats>();
 
-        // Time of day section should render chart
         cut.Markup.Should().Contain("Time of Day Patterns");
-        // Should render the SVG chart (not "No entries to display.")
-        // Hour labels appear every 3 hours: 00:00, 03:00, 06:00, etc.
-        cut.Markup.Should().Contain("06:00");
-        cut.Markup.Should().Contain("18:00");
+        var svgs = cut.FindAll("svg.combo-chart-svg");
+        // Default 2h buckets -> 12 bars
+        svgs[2].QuerySelectorAll(".combo-bar").Length.Should().Be(12);
+
+        // Switch to Hourly
+        var hourlyChip = cut.FindAll(".mud-chip").First(c => c.TextContent.Contains("Hourly"));
+        hourlyChip.Click();
+
+        svgs = cut.FindAll("svg.combo-chart-svg");
+        svgs[2].QuerySelectorAll(".combo-bar").Length.Should().Be(24);
     }
 
     [Fact]
     public void TimeRangeChipSelection_RebuildsFrequencyChart()
     {
-        // Seed an entry 20 days ago (outside 7-day range, inside 30-day range)
         var twentyDaysAgo = DateTime.Today.AddDays(-20).AddHours(10);
         _diaryService.SeedEntries(
             new DiaryEntry { BristolType = 4, Timestamp = twentyDaysAgo }
@@ -109,66 +126,49 @@ public class StatsTests : IAsyncDisposable
 
         var cut = _ctx.Render<Stats>();
 
-        // Default 7-day range: frequency chart has 7 bars (all zero height since entry is outside range)
-        var firstChartSvg = cut.FindAll("svg.mud-chart-bar")[0];
-        var barsIn7Day = firstChartSvg.QuerySelectorAll(".mud-chart-bar");
-        barsIn7Day.Length.Should().Be(7);
+        var firstChartSvg = cut.FindAll("svg.combo-chart-svg")[0];
+        firstChartSvg.QuerySelectorAll(".combo-bar").Length.Should().Be(7);
 
-        // Click the "Last 30 days" chip
-        var chips = cut.FindAll(".mud-chip");
-        var chip30 = chips.FirstOrDefault(c => c.TextContent.Contains("30"));
-        chip30.Should().NotBeNull();
-        chip30!.Click();
+        var chip30 = cut.FindAll(".mud-chip").First(c => c.TextContent.Contains("30"));
+        chip30.Click();
 
-        // After switching to 30-day range, frequency chart should have 30 bars
-        firstChartSvg = cut.FindAll("svg.mud-chart-bar")[0];
-        var barsIn30Day = firstChartSvg.QuerySelectorAll(".mud-chart-bar");
-        barsIn30Day.Length.Should().Be(30);
+        firstChartSvg = cut.FindAll("svg.combo-chart-svg")[0];
+        firstChartSvg.QuerySelectorAll(".combo-bar").Length.Should().Be(30);
     }
 
     [Fact]
     public void EmptyData_RendersWithoutErrors()
     {
-        // No entries seeded
         var cut = _ctx.Render<Stats>();
 
-        // Page should render all section headers without errors
         cut.Markup.Should().Contain("Frequency Over Time");
         cut.Markup.Should().Contain("Bristol Type Distribution");
         cut.Markup.Should().Contain("Time of Day Patterns");
 
-        // Bristol and time of day charts show "No entries to display." when all data is zero
         var noEntriesCount = cut.Markup.Split("No entries to display.").Length - 1;
         noEntriesCount.Should().Be(2);
 
-        // Frequency chart still renders (array is non-empty, just all zeros)
-        cut.FindAll("svg.mud-chart-bar").Count.Should().BeGreaterThanOrEqualTo(1);
+        cut.FindAll("svg.combo-chart-svg").Count.Should().Be(1);
     }
 
     [Fact]
     public void OnDataMerged_RebuildsCharts()
     {
         var cut = _ctx.Render<Stats>();
-
-        // Initially empty: Bristol/TimeOfDay show "No entries to display."
         cut.Markup.Should().Contain("No entries to display.");
 
-        // Add entries and fire OnDataMerged
         _diaryService.SeedEntries(
             new DiaryEntry { BristolType = 4, Timestamp = DateTime.Today.AddHours(12) }
         );
         _syncService.RaiseOnDataMerged();
 
-        // Wait for async re-render — Bristol chart should now render instead of "No entries to display."
         cut.WaitForState(() =>
         {
-            // With one entry, Bristol and TimeOfDay charts render, reducing "No entries to display." count
             var count = cut.Markup.Split("No entries to display.").Length - 1;
             return count == 0;
         }, TimeSpan.FromSeconds(2));
 
-        // All three charts should now have data
-        cut.FindAll("svg.mud-chart-bar").Count.Should().BeGreaterThanOrEqualTo(3);
+        cut.FindAll("svg.combo-chart-svg").Count.Should().Be(3);
     }
 
     [Fact]
@@ -177,13 +177,12 @@ public class StatsTests : IAsyncDisposable
         var cut = _ctx.Render<Stats>();
         cut.Dispose();
 
-        // Firing OnDataMerged after dispose should not throw
         var act = () => _syncService.RaiseOnDataMerged();
         act.Should().NotThrow();
     }
 
     [Fact]
-    public void FibreOverlay_AddsSecondSeriesToAllThreeCharts_WhenFibreLogsExist()
+    public void FibreOverlay_RendersDualAxisLineAndTargetLine_WhenFibreLogsExist()
     {
         var today = DateTime.Today;
         _diaryService.SeedEntries(
@@ -201,16 +200,17 @@ public class StatsTests : IAsyncDisposable
 
         var cut = _ctx.Render<Stats>();
 
-        cut.Markup.Should().Contain("Fibre (×10g)");
-        cut.Markup.Should().Contain("Avg 24h Fibre (×10g)");
-
-        // Frequency chart (7 days × 2 series = 14 bars)
-        var firstChartSvg = cut.FindAll("svg.mud-chart-bar")[0];
-        firstChartSvg.QuerySelectorAll(".mud-chart-bar").Length.Should().Be(14);
+        // All 3 combo charts render a fibre line path
+        cut.FindAll("path.combo-line").Count.Should().Be(3);
+        // Time of Day chart renders area fill under the line
+        cut.FindAll("path.combo-area").Count.Should().Be(1);
+        // Frequency and Bristol charts render the 30g daily target line
+        cut.FindAll("line.combo-target-line").Count.Should().Be(2);
+        cut.Markup.Should().Contain("30g goal");
     }
 
     [Fact]
-    public void FibreOverlayToggle_HidesFibreSeriesWhenTurnedOff()
+    public void FibreOverlayToggle_HidesFibreLineWhenTurnedOff()
     {
         var today = DateTime.Today;
         _diaryService.SeedEntries(
@@ -227,14 +227,40 @@ public class StatsTests : IAsyncDisposable
         );
 
         var cut = _ctx.Render<Stats>();
-        cut.Markup.Should().Contain("Avg 24h Fibre (×10g)");
+        cut.FindAll("path.combo-line").Count.Should().Be(3);
 
-        // Turn off the fibre overlay switch
-        var toggle = cut.Find("input[type='checkbox']");
+        // First checkbox is the Fibre overlay switch
+        var toggle = cut.FindAll("input[type='checkbox']")[0];
         toggle.Change(false);
 
-        cut.Markup.Should().NotContain("Avg 24h Fibre (×10g)");
-        var firstChartSvg = cut.FindAll("svg.mud-chart-bar")[0];
-        firstChartSvg.QuerySelectorAll(".mud-chart-bar").Length.Should().Be(7);
+        cut.FindAll("path.combo-line").Count.Should().Be(0);
+        cut.FindAll("line.combo-target-line").Count.Should().Be(0);
+    }
+
+    [Fact]
+    public void LagFibreToggle_UpdatesSubtitleAndSeries()
+    {
+        var today = DateTime.Today;
+        _diaryService.SeedEntries(
+            new DiaryEntry { BristolType = 4, Timestamp = today.AddHours(14) }
+        );
+        _fibreService.SeedLogEntries(
+            new FibreLogEntry
+            {
+                Name = "Beans",
+                Servings = 2,
+                FibreGramsPerServing = 7.0,
+                Timestamp = today.AddDays(-1).AddHours(18)
+            }
+        );
+
+        var cut = _ctx.Render<Stats>();
+        var lagBtn = cut.FindAll("button").First(b => b.TextContent.Contains("+1d lag"));
+        lagBtn.TextContent.Should().Contain("Off");
+
+        lagBtn.Click();
+
+        cut.Markup.Should().Contain("+1d lag: On");
+        cut.Markup.Should().Contain("previous day");
     }
 }

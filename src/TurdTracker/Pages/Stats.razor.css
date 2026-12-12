@@ -1,0 +1,109 @@
+.stats-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 18px;
+    font-size: 12px;
+    color: var(--mud-palette-text-secondary);
+}
+
+.stats-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.stats-legend-swatch {
+    display: inline-block;
+    flex-shrink: 0;
+}
+
+.stats-swatch-bar {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    background: var(--mud-palette-primary);
+    opacity: 0.78;
+}
+
+.stats-swatch-line {
+    width: 16px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--mud-palette-secondary);
+}
+
+.stats-swatch-target {
+    width: 16px;
+    height: 0;
+    border-top: 2px dashed var(--mud-palette-success);
+}
+
+.bristol-insight-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.bristol-insight-card {
+    background: var(--mud-palette-background);
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 8px;
+    padding: 8px 10px;
+}
+
+.bristol-insight-ideal {
+    border: 2px solid var(--mud-palette-success);
+}
+
+.bristol-insight-label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.bristol-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.bristol-hard {
+    color: var(--mud-palette-warning);
+}
+
+.bristol-hard .bristol-dot {
+    background: var(--mud-palette-warning);
+}
+
+.bristol-ideal {
+    color: var(--mud-palette-success);
+}
+
+.bristol-ideal .bristol-dot {
+    background: var(--mud-palette-success);
+}
+
+.bristol-loose {
+    color: var(--mud-palette-error);
+}
+
+.bristol-loose .bristol-dot {
+    background: var(--mud-palette-error);
+}
+
+.bristol-insight-value {
+    margin-top: 2px;
+    font-size: 18px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--mud-palette-text-primary);
+}
+
+.bristol-insight-sub {
+    font-size: 12px;
+    color: var(--mud-palette-text-secondary);
+}

@@ -1,0 +1,245 @@
+@using System.Globalization
+@using System.Text
+
+<div class="combo-chart-wrapper" @onmouseleave="ClearHover">
+    @if (Data.Count > 0)
+    {
+        var padRight = ShowLine ? 46.0 : 16.0;
+        var innerW = ChartWidth - PadLeft - padRight;
+        var innerH = ChartHeight - PadTop - PadBottom;
+
+        var maxLeft = ComputeLeftMax();
+        var leftTicks = maxLeft <= 4 ? (int)maxLeft : 4;
+        var maxRight = ComputeRightMax();
+
+        var n = Data.Count;
+        var slotW = innerW / n;
+        var barW = Math.Max(4.0, Math.Min(28.0, slotW * 0.56));
+
+        double YLeft(double v) => PadTop + innerH - (v / maxLeft) * innerH;
+        double YRight(double v) => PadTop + innerH - (v / maxRight) * innerH;
+        double XCenter(int i) => PadLeft + slotW * i + slotW / 2.0;
+
+        <svg viewBox="@($"0 0 {F(ChartWidth)} {F(ChartHeight)}")"
+             class="combo-chart-svg"
+             role="img"
+             aria-label="@AriaLabel">
+
+            @* Optional ideal zone highlight *@
+            @if (HighlightStartIndex.HasValue && HighlightEndIndex.HasValue
+                 && HighlightStartIndex.Value >= 0 && HighlightEndIndex.Value < n
+                 && HighlightEndIndex.Value >= HighlightStartIndex.Value)
+            {
+                var hx = PadLeft + slotW * HighlightStartIndex.Value;
+                var hw = slotW * (HighlightEndIndex.Value - HighlightStartIndex.Value + 1);
+                <rect x="@F(hx)" y="@F(PadTop)" width="@F(hw)" height="@F(innerH)" rx="4"
+                      class="combo-highlight-zone" />
+            }
+
+            @* Horizontal gridlines + Left Y-axis labels *@
+            @for (int t = 0; t <= leftTicks; t++)
+            {
+                var val = (maxLeft / leftTicks) * t;
+                var y = YLeft(val);
+                var labelText = Math.Abs(val - Math.Round(val)) < 0.001
+                    ? ((int)Math.Round(val)).ToString(CultureInfo.InvariantCulture)
+                    : val.ToString("0.#", CultureInfo.InvariantCulture);
+                <line x1="@F(PadLeft)" y1="@F(y)" x2="@F(ChartWidth - padRight)" y2="@F(y)" class="combo-grid" />
+                @RenderSvgText(PadLeft - 8, y + 4, "end", "combo-axis-label", labelText)
+            }
+
+            @* Right Y-axis labels *@
+            @if (ShowLine)
+            {
+                @for (int t = 0; t <= 4; t++)
+                {
+                    var val = Math.Round((maxRight / 4.0) * t);
+                    var y = YRight(val);
+                    @RenderSvgText(ChartWidth - padRight + 8, y + 4, "start", "combo-axis-label combo-axis-label-right", $"{val:0}{LineUnit}")
+                }
+            }
+
+            @* Optional target dashed line *@
+            @if (ShowLine && TargetLineValue is > 0 && TargetLineValue.Value <= maxRight)
+            {
+                var ty = YRight(TargetLineValue.Value);
+                <line x1="@F(PadLeft)" y1="@F(ty)" x2="@F(ChartWidth - padRight)" y2="@F(ty)"
+                      class="combo-target-line" />
+                @if (!string.IsNullOrWhiteSpace(TargetLineLabel))
+                {
+                    @RenderSvgText(ChartWidth - padRight - 4, ty - 5, "end", "combo-target-label", TargetLineLabel)
+                }
+            }
+
+            @* Bars *@
+            @for (int i = 0; i < n; i++)
+            {
+                var d = Data[i];
+                var cx = XCenter(i);
+                var y = YLeft(d.BarValue);
+                var h = Math.Max(0.0, PadTop + innerH - y);
+                var rx = Math.Min(4.0, barW / 2.0);
+                var barClass = d.HighlightBar ? "combo-bar combo-bar-highlight" : "combo-bar";
+                if (_hoveredIndex == i)
+                {
+                    barClass += " combo-bar-active";
+                }
+                <rect x="@F(cx - barW / 2.0)" y="@F(y)" width="@F(barW)" height="@F(h)" rx="@F(rx)" class="@barClass" />
+            }
+
+            @* Line (+ optional Area fill) *@
+            @if (ShowLine && Data.Any(p => p.LineValue.HasValue))
+            {
+                var points = Enumerable.Range(0, n)
+                    .Select(i => (X: XCenter(i), Y: YRight(Data[i].LineValue ?? 0.0)))
+                    .ToList();
+                var linePath = BuildSmoothPath(points);
+
+                @if (FillArea)
+                {
+                    var baseY = PadTop + innerH;
+                    var areaPath = $"{linePath} L {F(points[^1].X)} {F(baseY)} L {F(points[0].X)} {F(baseY)} Z";
+                    <path d="@areaPath" class="combo-area" />
+                }
+
+                <path d="@linePath" class="combo-line" />
+
+                @if (n <= 14)
+                {
+                    @for (int i = 0; i < points.Count; i++)
+                    {
+                        var p = points[i];
+                        var dotClass = _hoveredIndex == i ? "combo-dot combo-dot-active" : "combo-dot";
+                        <circle cx="@F(p.X)" cy="@F(p.Y)" r="@(_hoveredIndex == i ? "4.5" : "3.5")" class="@dotClass" />
+                    }
+                }
+            }
+
+            @* X-axis labels *@
+            @for (int i = 0; i < n; i++)
+            {
+                var step = Math.Max(1, XLabelStep);
+                if (i % step == 0 || (n <= 7 && i == n - 1))
+                {
+                    @RenderSvgText(XCenter(i), ChartHeight - 8, "middle", "combo-axis-label", Data[i].Label)
+                }
+            }
+
+            @* Hover / tap hit zones *@
+            @for (int i = 0; i < n; i++)
+            {
+                var idx = i;
+                var hx = PadLeft + slotW * idx;
+                <rect x="@F(hx)" y="@F(PadTop)" width="@F(slotW)" height="@F(innerH)"
+                      fill="transparent"
+                      class="combo-hit-col"
+                      @onmouseenter="() => _hoveredIndex = idx"
+                      @onclick="() => ToggleHover(idx)" />
+            }
+        </svg>
+
+        @if (_hoveredIndex is >= 0 && _hoveredIndex < Data.Count)
+        {
+            var hovered = Data[_hoveredIndex.Value];
+            var pct = (_hoveredIndex.Value + 0.5) / Data.Count * 100.0;
+            var alignClass = pct > 65 ? "combo-tooltip-right" : pct < 35 ? "combo-tooltip-left" : "combo-tooltip-center";
+            <div class="combo-tooltip @alignClass" style="@($"left: {F(Math.Clamp(pct, 12, 88))}%;")">
+                <div class="combo-tooltip-title">@(hovered.TooltipLabel ?? hovered.Label)</div>
+                <div class="combo-tooltip-row">
+                    <span>@BarSeriesName:</span>
+                    <strong>@hovered.BarValue.ToString("0.#", CultureInfo.InvariantCulture)</strong>
+                </div>
+                @if (ShowLine && hovered.LineValue.HasValue)
+                {
+                    <div class="combo-tooltip-row combo-tooltip-line">
+                        <span>@LineSeriesName:</span>
+                        <strong>@($"{hovered.LineValue.Value:0.#}{LineUnit}")</strong>
+                    </div>
+                }
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private const double ChartWidth = 580.0;
+    private const double ChartHeight = 240.0;
+    private const double PadTop = 18.0;
+    private const double PadBottom = 32.0;
+    private const double PadLeft = 36.0;
+
+    private int? _hoveredIndex;
+
+    [Parameter] public List<ComboChartPoint> Data { get; set; } = [];
+    [Parameter] public bool ShowLine { get; set; } = true;
+    [Parameter] public bool FillArea { get; set; }
+    [Parameter] public double? TargetLineValue { get; set; }
+    [Parameter] public string? TargetLineLabel { get; set; }
+    [Parameter] public int XLabelStep { get; set; } = 1;
+    [Parameter] public string BarSeriesName { get; set; } = "Entries";
+    [Parameter] public string LineSeriesName { get; set; } = "Fibre";
+    [Parameter] public string LineUnit { get; set; } = "g";
+    [Parameter] public int? HighlightStartIndex { get; set; }
+    [Parameter] public int? HighlightEndIndex { get; set; }
+    [Parameter] public string? AriaLabel { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (_hoveredIndex >= Data.Count)
+        {
+            _hoveredIndex = null;
+        }
+    }
+
+    private void ClearHover() => _hoveredIndex = null;
+
+    private void ToggleHover(int idx)
+    {
+        _hoveredIndex = _hoveredIndex == idx ? null : idx;
+    }
+
+    private double ComputeLeftMax()
+    {
+        var maxRaw = Data.Count > 0 ? Data.Max(d => d.BarValue) : 0;
+        if (maxRaw < 1) return 1;
+        var step = maxRaw > 8 ? 4.0 : 1.0;
+        return Math.Ceiling(maxRaw / step) * step;
+    }
+
+    private double ComputeRightMax()
+    {
+        var maxData = Data.Count > 0 ? Data.Max(d => d.LineValue ?? 0.0) : 0.0;
+        var targetFloor = ShowLine && TargetLineValue is > 0 ? TargetLineValue.Value + 5.0 : 10.0;
+        var maxRaw = Math.Max(targetFloor, maxData);
+        var step = maxRaw <= 15.0 ? 5.0 : 10.0;
+        return Math.Ceiling(maxRaw / step) * step;
+    }
+
+    private static string BuildSmoothPath(List<(double X, double Y)> pts)
+    {
+        if (pts.Count == 0) return string.Empty;
+        var sb = new StringBuilder();
+        sb.Append($"M {F(pts[0].X)} {F(pts[0].Y)}");
+        for (int i = 1; i < pts.Count; i++)
+        {
+            var prev = pts[i - 1];
+            var curr = pts[i];
+            var midX = (prev.X + curr.X) / 2.0;
+            sb.Append($" C {F(midX)} {F(prev.Y)}, {F(midX)} {F(curr.Y)}, {F(curr.X)} {F(curr.Y)}");
+        }
+        return sb.ToString();
+    }
+
+    private static string F(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static RenderFragment RenderSvgText(double x, double y, string anchor, string cssClass, string content) => builder =>
+    {
+        builder.OpenElement(0, "text");
+        builder.AddAttribute(1, "x", F(x));
+        builder.AddAttribute(2, "y", F(y));
+        builder.AddAttribute(3, "text-anchor", anchor);
+        builder.AddAttribute(4, "class", cssClass);
+        builder.AddContent(5, content);
+        builder.CloseElement();
+    };
+}
