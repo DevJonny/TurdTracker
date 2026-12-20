@@ -1,0 +1,53 @@
+name: Scheduled Dependency Updates
+
+on:
+  schedule:
+    # Every Monday at 09:00 UTC
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update-dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install dotnet-outdated tool
+        run: dotnet tool install --global dotnet-outdated-tool
+
+      - name: Upgrade outdated minor/patch NuGet packages
+        run: |
+          dotnet outdated src/TurdTracker/TurdTracker.csproj --upgrade:Minor
+          dotnet outdated tests/TurdTracker.Tests/TurdTracker.Tests.csproj --upgrade:Minor
+
+      - name: Verify build and tests
+        run: |
+          dotnet restore tests/TurdTracker.Tests/TurdTracker.Tests.csproj
+          dotnet build tests/TurdTracker.Tests/TurdTracker.Tests.csproj --no-restore
+          dotnet test tests/TurdTracker.Tests/TurdTracker.Tests.csproj --no-build --verbosity normal
+
+      - name: Create Pull Request if project files changed
+        uses: peter-evans/create-pull-request@v7
+        with:
+          commit-message: 'chore(deps): scheduled weekly NuGet dependency updates'
+          branch: chore/weekly-dependency-updates
+          delete-branch: true
+          title: 'chore(deps): scheduled weekly NuGet dependency updates'
+          body: |
+            Automated weekly NuGet dependency update via GitHub Actions.
+
+            - Upgraded minor/patch packages via `dotnet-outdated`
+            - Verified `dotnet build` and `dotnet test`
+          labels: |
+            dependencies
+            automated
