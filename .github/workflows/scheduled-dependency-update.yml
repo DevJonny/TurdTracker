@@ -27,8 +27,8 @@ jobs:
 
       - name: Upgrade outdated minor/patch NuGet packages
         run: |
-          dotnet outdated src/TurdTracker/TurdTracker.csproj --upgrade:Minor
-          dotnet outdated tests/TurdTracker.Tests/TurdTracker.Tests.csproj --upgrade:Minor
+          dotnet outdated src/TurdTracker/TurdTracker.csproj --upgrade --version-lock Major
+          dotnet outdated tests/TurdTracker.Tests/TurdTracker.Tests.csproj --upgrade --version-lock Major
 
       - name: Verify build and tests
         run: |
